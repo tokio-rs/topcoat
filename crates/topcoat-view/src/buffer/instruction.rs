@@ -14,48 +14,6 @@ pub(super) enum Instruction {
     /// Execute a spliced owned view's block in the buffer it carries.
     ViewHandle { ptr: ViewPtr },
 
-    /// A boolean rendered as text.
-    #[non_exhaustive]
-    Bool(bool),
-    /// An `i8` rendered as text.
-    #[non_exhaustive]
-    I8(i8),
-    /// An `i16` rendered as text.
-    #[non_exhaustive]
-    I16(i16),
-    /// An `i32` rendered as text.
-    #[non_exhaustive]
-    I32(i32),
-    /// An `i64` rendered as text.
-    #[non_exhaustive]
-    I64(i64),
-    /// An `isize` rendered as text.
-    #[non_exhaustive]
-    Isize(isize),
-    /// A `u8` rendered as text.
-    #[non_exhaustive]
-    U8(u8),
-    /// A `u16` rendered as text.
-    #[non_exhaustive]
-    U16(u16),
-    /// A `u32` rendered as text.
-    #[non_exhaustive]
-    U32(u32),
-    /// A `u64` rendered as text.
-    #[non_exhaustive]
-    U64(u64),
-    /// A `usize` rendered as text.
-    #[non_exhaustive]
-    Usize(usize),
-    /// An `f32` rendered as text.
-    #[non_exhaustive]
-    F32(f32),
-    /// An `f64` rendered as text.
-    #[non_exhaustive]
-    F64(f64),
-    /// A character rendered for the recorded context.
-    Char { value: char, context: HtmlContext },
-
     /// A static string held by reference, and its context.
     ///
     /// The string is held as a reference to a `&'static str` so the operand

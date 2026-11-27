@@ -142,64 +142,42 @@ impl ViewBuffer {
 
     #[inline]
     fn push_bool(&mut self, value: bool) {
-        self.push_instruction(Instruction::Bool(value));
+        self.push_str(if value { "true" } else { "false" }, HtmlContext::Unescaped);
     }
 
     #[inline]
     fn push_i8(&mut self, value: i8) {
-        self.push_instruction(Instruction::I8(value));
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
     }
 
     #[inline]
     fn push_i16(&mut self, value: i16) {
-        self.push_instruction(Instruction::I16(value));
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
     }
 
     #[inline]
     fn push_i32(&mut self, value: i32) {
-        self.push_instruction(Instruction::I32(value));
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
     }
 
     #[inline]
     fn push_i64(&mut self, value: i64) {
-        self.push_instruction(Instruction::I64(value));
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
     }
 
     #[inline]
-    fn push_isize(&mut self, value: isize) {
-        self.push_instruction(Instruction::Isize(value));
-    }
-
-    #[inline]
-    fn push_u8(&mut self, value: u8) {
-        self.push_instruction(Instruction::U8(value));
-    }
-
-    #[inline]
-    fn push_u16(&mut self, value: u16) {
-        self.push_instruction(Instruction::U16(value));
-    }
-
-    #[inline]
-    fn push_u32(&mut self, value: u32) {
-        self.push_instruction(Instruction::U32(value));
-    }
-
-    #[inline]
-    fn push_u64(&mut self, value: u64) {
-        self.push_instruction(Instruction::U64(value));
-    }
-
-    #[inline]
-    fn push_usize(&mut self, value: usize) {
-        self.push_instruction(Instruction::Usize(value));
-    }
-
-    /// Appends an `i128` rendered as text.
-    ///
-    /// An `i128` does not fit into a fixed-size instruction, so its rendered
-    /// form is stored in the constant buffer. Its digits are not significant
-    /// in any HTML context, so no escaping applies.
     fn push_i128(&mut self, value: i128) {
         self.push_str(
             value.format_into(&mut NumBuffer::new()),
@@ -207,11 +185,47 @@ impl ViewBuffer {
         );
     }
 
-    /// Appends a `u128` rendered as text.
-    ///
-    /// A `u128` does not fit into a fixed-size instruction, so its rendered
-    /// form is stored in the constant buffer. Its digits are not significant
-    /// in any HTML context, so no escaping applies.
+    #[inline]
+    fn push_isize(&mut self, value: isize) {
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
+    }
+
+    #[inline]
+    fn push_u8(&mut self, value: u8) {
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
+    }
+
+    #[inline]
+    fn push_u16(&mut self, value: u16) {
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
+    }
+
+    #[inline]
+    fn push_u32(&mut self, value: u32) {
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
+    }
+
+    #[inline]
+    fn push_u64(&mut self, value: u64) {
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
+    }
+
+    #[inline]
     fn push_u128(&mut self, value: u128) {
         self.push_str(
             value.format_into(&mut NumBuffer::new()),
@@ -220,18 +234,26 @@ impl ViewBuffer {
     }
 
     #[inline]
+    fn push_usize(&mut self, value: usize) {
+        self.push_str(
+            value.format_into(&mut NumBuffer::new()),
+            HtmlContext::Unescaped,
+        );
+    }
+
+    #[inline]
     fn push_f32(&mut self, value: f32) {
-        self.push_instruction(Instruction::F32(value));
+        self.push_string(value.to_string(), HtmlContext::Unescaped);
     }
 
     #[inline]
     fn push_f64(&mut self, value: f64) {
-        self.push_instruction(Instruction::F64(value));
+        self.push_string(value.to_string(), HtmlContext::Unescaped);
     }
 
     #[inline]
     fn push_char(&mut self, value: char, context: HtmlContext) {
-        self.push_instruction(Instruction::Char { value, context });
+        self.push_str(value.encode_utf8(&mut [0; 4]), context);
     }
 
     /// Appends a static string held by reference.
