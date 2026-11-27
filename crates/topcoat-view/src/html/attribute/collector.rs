@@ -51,7 +51,7 @@ impl AttributeCollector {
                 context,
             });
         } else {
-            self.render(cx, |f| context.writer(f).write_str(value));
+            self.render(cx, |f| context.escape(value, f.buf()));
         }
     }
 
@@ -143,10 +143,12 @@ impl CollectedPart {
             Self::Uint(value) => write!(f, "{value}").unwrap(),
             Self::F32(value) => write!(f, "{value}").unwrap(),
             Self::F64(value) => write!(f, "{value}").unwrap(),
-            Self::Char { value, context } => context.writer(f).write_char(value),
-            Self::PromotedStr { value, context } => context.writer(f).write_str(value),
-            Self::StaticStr { value, context } => context.writer(f).write_str(value),
-            Self::String { value, context } => context.writer(f).write_str(&value),
+            Self::Char { value, context } => {
+                context.escape(value.encode_utf8(&mut [0; 4]), f.buf());
+            }
+            Self::PromotedStr { value, context } => context.escape(value, f.buf()),
+            Self::StaticStr { value, context } => context.escape(value, f.buf()),
+            Self::String { value, context } => context.escape(&value, f.buf()),
             Self::View(view) => view.render_into(cx, f),
         }
     }

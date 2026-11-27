@@ -4,9 +4,8 @@ use http::{HeaderMap, StatusCode};
 /// A string writer for rendered output.
 ///
 /// [`write_str`](Self::write_str) and [`write_char`](Self::write_char)
-/// append text without escaping. For escaped output, use an
-/// [`HtmlWriter`](crate::HtmlWriter) with the appropriate
-/// [`HtmlContext`](crate::HtmlContext).
+/// append text without escaping. To escape text for its position, use
+/// [`HtmlContext::escape`](crate::HtmlContext::escape).
 pub struct Formatter<'a> {
     buf: &'a mut String,
     #[cfg(feature = "http")]
@@ -26,6 +25,12 @@ impl<'a> Formatter<'a> {
             #[cfg(feature = "http")]
             headers: HeaderMap::new(),
         }
+    }
+
+    /// The string this formatter appends to.
+    #[inline]
+    pub(crate) fn buf(&mut self) -> &mut String {
+        self.buf
     }
 
     /// Writes a string verbatim.

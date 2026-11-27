@@ -204,10 +204,7 @@ fn entry_tokens(value: &str, span: Span) -> TokenStream {
 /// Escapes `value` for the attribute value position.
 fn escape_attribute_value(value: &str) -> String {
     let mut escaped = String::new();
-    let mut f = topcoat_view::Formatter::new(&mut escaped);
-    topcoat_view::HtmlContext::AttributeValue
-        .writer(&mut f)
-        .write_str(value);
+    topcoat_view::HtmlContext::AttributeValue.escape(value, &mut escaped);
     escaped
 }
 

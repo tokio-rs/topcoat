@@ -6,7 +6,7 @@ use syn::{
     token::Paren,
 };
 use topcoat_core_grammar::common::{ParseOption, paths::topcoat_view};
-use topcoat_view::{Formatter, HtmlContext};
+use topcoat_view::HtmlContext;
 
 use crate::{
     attributes::{
@@ -75,9 +75,7 @@ impl LowerAttribute for Attribute {
         let value = match &self.value {
             AttributeValue::LitStr(lit) => {
                 let mut escaped = String::new();
-                HtmlContext::AttributeValue
-                    .writer(&mut Formatter::new(&mut escaped))
-                    .write_str(&lit.value());
+                HtmlContext::AttributeValue.escape(&lit.value(), &mut escaped);
                 quote! { #topcoat_view::Unescaped::new_unchecked(#topcoat_view::PromotedStr(&#escaped)) }
             }
             value @ AttributeValue::Expr(_) => quote! { #value },

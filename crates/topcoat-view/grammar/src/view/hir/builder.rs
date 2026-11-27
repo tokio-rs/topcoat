@@ -71,8 +71,7 @@ impl ViewBuilder {
         }
     }
     fn write_in_context(&mut self, context: topcoat_view::HtmlContext, s: &str) {
-        let mut f = topcoat_view::Formatter::new(&mut self.static_segment);
-        context.writer(&mut f).write_str(s);
+        context.escape(s, &mut self.static_segment);
     }
 
     pub fn str_unescaped(&mut self, s: &str) {

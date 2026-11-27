@@ -64,13 +64,15 @@ impl<'a> Renderer<'a> {
                 Instruction::Usize(inner) => f.write_str(inner.format_into(&mut NumBuffer::new())),
                 Instruction::F32(inner) => write!(f, "{inner}").unwrap(),
                 Instruction::F64(inner) => write!(f, "{inner}").unwrap(),
-                Instruction::Char { value, context } => context.writer(f).write_char(*value),
+                Instruction::Char { value, context } => {
+                    context.escape(value.encode_utf8(&mut [0; 4]), f.buf());
+                }
 
                 Instruction::PromotedStr { value, context } => {
-                    context.writer(f).write_str(value);
+                    context.escape(value, f.buf());
                 }
                 Instruction::StaticStr { ptr, context } => {
-                    context.writer(f).write_str(consts.fetch_static_str(*ptr));
+                    context.escape(consts.fetch_static_str(*ptr), f.buf());
                 }
                 Instruction::Str {
                     offset,
@@ -81,10 +83,10 @@ impl<'a> Renderer<'a> {
                         offset: *offset,
                         len: *len,
                     };
-                    context.writer(f).write_str(consts.fetch_str(ptr));
+                    context.escape(consts.fetch_str(ptr), f.buf());
                 }
                 Instruction::String { ptr, context } => {
-                    context.writer(f).write_str(consts.fetch_string(*ptr));
+                    context.escape(consts.fetch_string(*ptr), f.buf());
                 }
 
                 Instruction::RegionStart { ptr } => {
