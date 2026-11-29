@@ -1,6 +1,6 @@
 //! The form URLs render in: relative to the site root or absolute.
 
-use crate::context::{Cx, try_request_context};
+use crate::context::{Cx, try_context};
 
 /// The form a URL renders in when the code writing it does not choose one.
 ///
@@ -11,7 +11,7 @@ use crate::context::{Cx, try_request_context};
 /// ```
 /// use topcoat::context::{Cx, UrlForm, url_form};
 ///
-/// let cx = Cx::default();
+/// let cx = Cx::new();
 /// assert_eq!(url_form(&cx), UrlForm::Relative);
 ///
 /// let cx = cx.with(UrlForm::Absolute);
@@ -27,16 +27,13 @@ pub enum UrlForm {
     Absolute,
 }
 
-/// Returns the [`UrlForm`] in effect for this context.
+/// Reads the URL form selected for this context.
 ///
-/// URLs render [`Relative`](UrlForm::Relative) unless an enclosing scope
-/// registered another form on the request context.
+/// Returns [`Relative`](UrlForm::Relative) when the context has no [`UrlForm`].
 #[inline]
 #[must_use]
 pub fn url_form(cx: &Cx) -> UrlForm {
-    try_request_context::<UrlForm>(cx)
-        .copied()
-        .unwrap_or_default()
+    try_context::<UrlForm>(cx).copied().unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -45,18 +42,18 @@ mod tests {
 
     #[test]
     fn defaults_to_relative() {
-        assert_eq!(url_form(&Cx::default()), UrlForm::Relative);
+        assert_eq!(url_form(&Cx::new()), UrlForm::Relative);
     }
 
     #[test]
     fn a_scope_registers_another_form() {
-        let cx = Cx::default().with(UrlForm::Absolute);
+        let cx = Cx::new().with(UrlForm::Absolute);
         assert_eq!(url_form(&cx), UrlForm::Absolute);
     }
 
     #[test]
     fn an_inner_scope_shadows_the_outer_form() {
-        let cx = Cx::default().with(UrlForm::Absolute);
+        let cx = Cx::new().with(UrlForm::Absolute);
         let inner = cx.with(UrlForm::Relative);
         assert_eq!(url_form(&inner), UrlForm::Relative);
         assert_eq!(url_form(&cx), UrlForm::Absolute);

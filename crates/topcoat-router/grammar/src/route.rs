@@ -1,24 +1,28 @@
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{
-    ItemFn, ReturnType, Visibility,
+    ReturnType, Token, Visibility,
     parse::{Parse, ParseStream},
     parse_quote,
+    punctuated::Punctuated,
     spanned::Spanned,
 };
-use topcoat_core_grammar::{
-    ParseOption,
+use topcoat_core_grammar::common::{
+    ParseOption, SignatureExt, lenient,
     paths::{topcoat_context, topcoat_inventory, topcoat_router},
 };
 
 use super::{
-    common::{HandlerArg, HandlerArgs, HandlerPath, request_ident},
+    common::{HandlerPath, HandlerSignatureExt, RouteContext, request_ident},
     method::Methods,
 };
 
 pub struct RouteAttr {
-    methods: Methods,
-    path: Option<HandlerPath>,
+    pub methods: Methods,
+    pub path: Option<HandlerPath>,
+    /// The comma between the methods or path and the `with(...)` entries.
+    pub comma: Option<Token![,]>,
+    pub context: Punctuated<RouteContext, Token![,]>,
 }
 
 impl Parse for RouteAttr {
@@ -26,18 +30,35 @@ impl Parse for RouteAttr {
         Ok(Self {
             methods: input.parse()?,
             path: input.call(HandlerPath::parse_option)?,
+            comma: if input.is_empty() {
+                None
+            } else {
+                Some(input.parse()?)
+            },
+            context: Punctuated::parse_terminated(input)?,
         })
     }
 }
 
+#[cfg(feature = "pretty")]
+impl topcoat_core_grammar::common::pretty::PrettyPrint for RouteAttr {
+    fn pretty_print(&self, printer: &mut topcoat_core_grammar::common::pretty::Printer<'_>) {
+        self.methods.pretty_print(printer);
+        if self.path.is_some() {
+            " ".pretty_print(printer);
+        }
+        self.path.pretty_print(printer);
+        RouteContext::pretty_print_entries(printer, self.comma.as_ref(), &self.context);
+    }
+}
+
 pub struct RouteItem {
-    item: ItemFn,
-    args: HandlerArgs,
+    item: lenient::ItemFn,
 }
 
 impl Parse for RouteItem {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let item: ItemFn = input.parse()?;
+        let item: lenient::ItemFn = input.parse()?;
         if item.sig.asyncness.is_none() {
             return Err(syn::Error::new(
                 item.sig.fn_token.span(),
@@ -50,8 +71,9 @@ impl Parse for RouteItem {
                 "route functions must declare a return type",
             ));
         }
-        let args = HandlerArgs::parse(&item, "route")?;
-        Ok(Self { item, args })
+        item.sig.cx_param()?;
+        item.sig.request_param()?;
+        Ok(Self { item })
     }
 }
 
@@ -79,7 +101,6 @@ impl ToTokens for Route {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let attr = &self.0;
         let item = &self.1.item;
-        let args = &self.1.args;
         let vis = &item.vis;
         let ident = &item.sig.ident;
         let output = &item.sig.output;
@@ -96,15 +117,10 @@ impl ToTokens for Route {
         // The user's function, re-emitted under its original name inside the
         // bridge below to keep the module namespace clean. Its own name shadows
         // the marker within its body, so bindings named after the route keep
-        // working. The injected `__cx` parameter carries the ambient context
-        // that `view!` bodies read.
+        // working.
         let mut inner = item.clone();
         inner.vis = Visibility::Inherited;
-        inner.sig.generics.params.insert(0, parse_quote! { '__cx });
-        inner
-            .sig
-            .inputs
-            .insert(0, parse_quote! { __cx: &'__cx #topcoat_context::Cx });
+        inner.sig.allow_unused_cx();
         inner
             .attrs
             .push(parse_quote! { #[allow(clippy::unused_async)] });
@@ -113,17 +129,19 @@ impl ToTokens for Route {
         // through the type rather than lexical scope, so `#ident::handler` is
         // callable from the trait implementation below. It forwards to the
         // user's function positionally, in declared parameter order.
-        let body_param = args.request().map(|ty| quote! { , body: #ty });
-        let forward_args = args.iter().map(|arg| match arg {
-            HandlerArg::Cx => quote! { cx },
-            HandlerArg::Request(_) => quote! { body },
-        });
+        let request_ty = item
+            .sig
+            .request_param()
+            .expect("validated by RouteItem")
+            .map(|pat_type| &*pat_type.ty);
+        let body_param = request_ty.map(|ty| quote! { , body: #ty });
+        let body_arg = request_ty.map(|_| quote! { , body });
         let handler = quote! {
             impl #ident {
                 async fn handler(cx: &#topcoat_context::Cx #body_param) #output {
                     #inner
 
-                    #ident(cx #(, #forward_args)*).await
+                    #ident(cx #body_arg).await
                 }
             }
         };
@@ -133,17 +151,18 @@ impl ToTokens for Route {
         // and converts the returned value into a response. A route with an
         // explicit path is a `Route`; one without derives its path from the
         // module tree through the module router as a `ModuleRoute`.
-        let parse_request = args.request().map(|request_ty| {
+        let parse_request = request_ty.map(|request_ty| {
             let request_ident = request_ident();
             quote_spanned! {request_ty.span()=>
                 let #request_ident = <#request_ty as #topcoat_router::request::FromRequest>::from_request(cx, body).await?;
             }
         });
-        let request_arg = args.request().map(|_| {
+        let request_arg = request_ty.map(|_| {
             let request_ident = request_ident();
             quote! { , #request_ident }
         });
         let methods = &attr.methods;
+        let context = RouteContext::context_method(&attr.context);
         let id = quote! {
             fn id(&self) -> #topcoat_router::RouteId {
                 *ID
@@ -184,6 +203,8 @@ impl ToTokens for Route {
                             PATH
                         }
 
+                        #context
+
                         #handle
                     }
                 };
@@ -205,6 +226,8 @@ impl ToTokens for Route {
 
                         #relative_path
 
+                        #context
+
                         #handle
                     }
                 };
@@ -224,8 +247,8 @@ impl ToTokens for Route {
 
             impl #topcoat_router::HrefTarget for #ident {
                 fn path<'cx>(&self, cx: &'cx #topcoat_context::Cx) -> &'cx #topcoat_router::Path {
-                    match #topcoat_router::route_endpoint(cx, *ID) {
-                        ::core::option::Option::Some(endpoint) => endpoint.path(),
+                    match #topcoat_router::route_path(cx, *ID) {
+                        ::core::option::Option::Some(path) => path,
                         ::core::option::Option::None => ::core::panic!(::core::concat!(
                             "route `",
                             ::core::stringify!(#ident),
@@ -273,23 +296,46 @@ mod tests {
     }
 
     #[test]
+    fn attr_accepts_context_entries_after_methods_and_path() {
+        let attr: RouteAttr = syn::parse_str("GET, with(a)").unwrap();
+        assert_eq!(attr.context.len(), 1);
+        let attr: RouteAttr = syn::parse_str("GET \"./report.csv\", with(a), with(b),").unwrap();
+        assert_eq!(attr.context.len(), 2);
+    }
+
+    #[test]
+    fn attr_requires_methods_before_context_entries() {
+        assert!(syn::parse_str::<RouteAttr>("with(a)").is_err());
+    }
+
+    #[test]
     fn accepts_async_fn_with_return_type() {
         syn::parse_str::<RouteItem>("async fn ping(cx: &Cx) -> Result { todo!() }").unwrap();
     }
 
     #[test]
     fn rejects_non_async_fn() {
-        assert!(parse_err("fn ping() -> Result { todo!() }").contains("must be async"));
+        assert!(parse_err("fn ping(cx: &Cx) -> Result { todo!() }").contains("must be async"));
     }
 
     #[test]
     fn rejects_missing_return_type() {
-        assert!(parse_err("async fn ping() {}").contains("must declare a return type"));
+        assert!(parse_err("async fn ping(cx: &Cx) {}").contains("must declare a return type"));
     }
 
     #[test]
-    fn rejects_self_receiver() {
-        let err = parse_err("async fn ping(&self) -> Result { todo!() }");
-        assert!(err.contains("route functions cannot take a `self` receiver"));
+    fn rejects_a_missing_or_misplaced_context_parameter() {
+        for source in [
+            "async fn ping() -> Result { todo!() }",
+            "async fn ping(body: Json<Ping>, cx: &Cx) -> Result { todo!() }",
+        ] {
+            assert!(parse_err(source).contains("cx: &Cx"), "{source}");
+        }
+    }
+
+    #[test]
+    fn rejects_multiple_request_parameters() {
+        let err = parse_err("async fn ping(cx: &Cx, a: Json<A>, b: Json<B>) -> Result { todo!() }");
+        assert!(err.contains("more than one request body parameter"));
     }
 }

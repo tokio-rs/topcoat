@@ -140,13 +140,14 @@ where
     /// it exists to make that intent explicit at the call site.
     pub fn rollback(self) {}
 
-    /// Queues a removal of the backing cookie, expiring it on the client.
+    /// Queues a removal of the backing cookie and returns the in-memory value.
     ///
-    /// Drops the in-memory value and removes the cookie through the backing
-    /// jar. Use the same jar configuration as when writing so the browser can
-    /// match the cookie's name, path, and domain.
-    pub fn remove(self) {
+    /// Expires the cookie on the client through the backing jar. Use the same
+    /// jar configuration as when writing so the browser can match the cookie's
+    /// name, path, and domain.
+    pub fn remove(self) -> T {
         self.jar.remove(Cookie::new(self.key, ""));
+        self.value
     }
 }
 
@@ -293,7 +294,7 @@ mod tests {
 
     use http::{HeaderMap, Request, header};
     use serde::{Deserialize, Serialize};
-    use topcoat_core::context::{Cx, CxTestBuilder};
+    use topcoat_core::context::Cx;
 
     use super::*;
     use crate::{CookieJarCell, Key, cookies, write_cookies};
@@ -498,10 +499,7 @@ mod tests {
         }
         let (parts, ()) = builder.body(()).unwrap().into_parts();
 
-        CxTestBuilder::new()
-            .request_context(parts)
-            .request_context(CookieJarCell::new())
-            .build()
+        Cx::new().with_many((parts, CookieJarCell::new()))
     }
 
     /// The leading `name=value` pair of the request's first `Set-Cookie` value.

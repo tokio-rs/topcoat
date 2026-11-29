@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use console::style;
 use tokio::task::JoinHandle;
 use topcoat_asset::MANIFEST_NAME;
+use topcoat_l10n::Check;
 
 use super::spinner::Spinner;
 use crate::common::cargo::{BuildError, BuildOpts, BuildStamp as ExecutableStamp};
@@ -92,9 +93,10 @@ impl Drop for BuildTask {
     }
 }
 
-/// Compile the application and bundle its assets.
+/// Builds the app, bundles its assets and checks its translations.
 ///
-/// Returns the built outputs, or `None` after reporting the failure to the terminal.
+/// Returns the build outputs on success. On failure, prints the error and returns
+/// `None`.
 async fn build(kind: BuildKind, opts: BuildOpts) -> Option<BuildOutput> {
     let label = kind.label();
     let spinner = Spinner::new(label);
@@ -132,10 +134,40 @@ async fn build(kind: BuildKind, opts: BuildOpts) -> Option<BuildOutput> {
         }
     };
 
+    // Problems with translations do not stop the application, which shows
+    // placeholders for missing messages.
+    if let Ok(check) = tokio::task::spawn_blocking(move || Check::binary(&bytes)).await {
+        report_l10n_problems(&check);
+    }
+
     Some(BuildOutput {
         stamp: BuildStamp::of(&exe, &assets),
         exe,
     })
+}
+
+/// Prints a warning for each `messages!` namespace with translation problems.
+fn report_l10n_problems(check: &Check) {
+    let mut reported = false;
+    for namespace in &check.namespaces {
+        let summary = if namespace.coverage.iter().any(|c| !c.missing.is_empty()) {
+            "has missing translation keys"
+        } else if !namespace.problems.is_empty() {
+            "has translation problems"
+        } else {
+            continue;
+        };
+        eprintln!(
+            "  {} {} {summary}; run {} for details",
+            style("warning:").yellow().bold(),
+            crate::l10n::relative_location(&namespace.location),
+            style("topcoat l10n check").bold()
+        );
+        reported = true;
+    }
+    if reported {
+        eprintln!();
+    }
 }
 
 fn report_build_error(error: &BuildError) {
@@ -174,15 +206,8 @@ mod tests {
             let source = root.join("logo.txt");
             fs::write(&source, "before").unwrap();
             let path = source.to_str().unwrap();
-            let id = AssetId::new("test", "src/main.rs", path, &AssetOptions::NONE);
-            let binary = RawAsset::encode(
-                id,
-                path,
-                "test",
-                root.to_str().unwrap(),
-                "src/main.rs",
-                &AssetOptions::NONE,
-            );
+            let id = AssetId::new("test", path, &AssetOptions::NONE);
+            let binary = RawAsset::encode_vec(id, path, &AssetOptions::NONE);
             let exe = root.join("app");
             fs::write(&exe, binary).unwrap();
             Self {

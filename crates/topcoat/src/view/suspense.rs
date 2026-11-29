@@ -1,9 +1,6 @@
-// Links to the router extension become plain text without the router.
-#![cfg_attr(not(feature = "router"), allow(rustdoc::broken_intra_doc_links))]
-
 use crate::{
     Result,
-    context::{Cx, identity, try_app_context, try_request_context},
+    context::{Cx, identity, try_context},
     core::identity::SiteKey,
     view::{Child, RegionId, View, component, internal::SuspenseView},
 };
@@ -23,18 +20,19 @@ use crate::{
 /// ```rust
 /// use topcoat::{
 ///     Result,
+///     context::Cx,
 ///     view::{View, component, suspense, view},
 /// };
 ///
 /// #[component]
-/// async fn quote() -> Result<impl View> {
+/// async fn quote(cx: &Cx) -> Result<impl View> {
 ///     let quote = fetch_quote().await;
 ///     Ok(view! { <blockquote>(quote)</blockquote> })
 /// }
 /// # async fn fetch_quote() -> &'static str { "..." }
 ///
 /// #[component]
-/// async fn page() -> Result<impl View> {
+/// async fn page(cx: &Cx) -> Result<impl View> {
 ///     Ok(view! {
 ///         suspense(
 ///             fallback: view! { <p>"Loading..."</p> },
@@ -83,18 +81,19 @@ pub async fn suspense(
 /// ```rust
 /// use topcoat::{
 ///     Result,
+///     context::Cx,
 ///     view::{SuspenseMode, View, component, suspense, view},
 /// };
 ///
 /// #[component]
-/// async fn product() -> Result<impl View> {
+/// async fn product(cx: &Cx) -> Result<impl View> {
 ///     let description = fetch_description().await;
 ///     Ok(view! { <p>(description)</p> })
 /// }
 /// # async fn fetch_description() -> &'static str { "..." }
 ///
 /// #[component]
-/// async fn page() -> Result<impl View> {
+/// async fn page(cx: &Cx) -> Result<impl View> {
 ///     Ok(view! {
 ///         suspense(
 ///             fallback: view! { <p>"Loading..."</p> },
@@ -105,9 +104,11 @@ pub async fn suspense(
 /// }
 /// ```
 ///
-/// Set the router's default with [`RouterSuspenseExt::suspense`]. To use a
-/// different mode for a request, add a `SuspenseMode` to its context. See
-/// [`suspense_mode`] for how the default is chosen.
+/// Set the default for the whole app with `.with(SuspenseMode::Wait)` on the
+/// router builder, or for part of it with `with(...)` on a route, page,
+/// layout, or layer. To use a different mode for a request, add a
+/// `SuspenseMode` to its context. See [`suspense_mode`] for how the default
+/// is chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SuspenseMode {
     /// Shows the fallback if the child's initial content is not ready, then
@@ -118,52 +119,13 @@ pub enum SuspenseMode {
     Wait,
 }
 
-/// Returns the default mode for [`suspense`] in this context.
+/// Reads the default [`suspense`] mode for this context.
 ///
-/// Checks these sources in order and uses the first value it finds:
-///
-/// 1. A `SuspenseMode` in the request context.
-/// 2. A `SuspenseMode` in the app context.
-/// 3. [`SuspenseMode::Stream`].
+/// Returns the context's `SuspenseMode`, falling back to
+/// [`SuspenseMode::Stream`] when no value is set.
 #[must_use]
 pub fn suspense_mode(cx: &Cx) -> SuspenseMode {
-    try_request_context::<SuspenseMode>(cx)
-        .or_else(|| try_app_context::<SuspenseMode>(cx))
-        .copied()
-        .unwrap_or_default()
-}
-
-/// Configures the default suspense mode on a [`RouterBuilder`](crate::router::RouterBuilder).
-#[cfg(feature = "router")]
-pub trait RouterSuspenseExt {
-    /// Sets the default mode for the router's [`suspense`] boundaries.
-    ///
-    /// Stores `mode` in the app context. A boundary's `mode` argument or a
-    /// `SuspenseMode` in the request context overrides this default.
-    ///
-    /// ```rust
-    /// use topcoat::{
-    ///     router::Router,
-    ///     view::{RouterSuspenseExt, SuspenseMode},
-    /// };
-    ///
-    /// let router = Router::builder().suspense(SuspenseMode::Wait).build();
-    /// ```
-    ///
-    /// # Panics
-    ///
-    /// Panics if a `SuspenseMode` is already registered in the app context.
-    #[must_use]
-    #[track_caller]
-    fn suspense(self, mode: SuspenseMode) -> Self;
-}
-
-#[cfg(feature = "router")]
-impl RouterSuspenseExt for crate::router::RouterBuilder {
-    #[track_caller]
-    fn suspense(self, mode: SuspenseMode) -> Self {
-        self.app_context(mode)
-    }
+    try_context::<SuspenseMode>(cx).copied().unwrap_or_default()
 }
 
 #[cfg(all(test, feature = "router"))]
@@ -176,13 +138,13 @@ mod tests {
 
     /// Yields once before rendering its content.
     #[component]
-    async fn deferred() -> Result<impl View> {
+    async fn deferred(cx: &Cx) -> Result<impl View> {
         tokio::task::yield_now().await;
         Ok(view! { <p>"content"</p> })
     }
 
     #[page("/")]
-    async fn home() -> Result<impl View> {
+    async fn home(cx: &Cx) -> Result<impl View> {
         Ok(view! { suspense(fallback: view! { <p>"loading"</p> }, deferred()) })
     }
 
@@ -204,7 +166,7 @@ mod tests {
     #[tokio::test]
     async fn a_waiting_router_sends_suspense_content_settled() {
         let router = RouterBuilder::new()
-            .suspense(SuspenseMode::Wait)
+            .with(SuspenseMode::Wait)
             .page(home)
             .build();
         let html = fetch(router).await;

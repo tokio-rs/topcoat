@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0](https://github.com/tokio-rs/topcoat/compare/topcoat-view-v0.11.0...topcoat-view-v0.12.0) - 2026-11-09
+
+### Added
+
+- [**breaking**] require leading `cx: &Cx` and capture context in view macros ([#581](https://github.com/tokio-rs/topcoat/pull/581))
+- [**breaking**] lenient macros ([#580](https://github.com/tokio-rs/topcoat/pull/580))
+- [**breaking**] add formatting with `topcoat fmt` for all topcoat macros ([#579](https://github.com/tokio-rs/topcoat/pull/579))
+- *(router)* route context with `#[route(with(...))]` ([#566](https://github.com/tokio-rs/topcoat/pull/566))
+- *(core)* [**breaking**] unify `app_context` and `request_context` into one `context` ([#562](https://github.com/tokio-rs/topcoat/pull/562))
+
+### Fixed
+
+- *(view)* allow props and locals to share component names ([#582](https://github.com/tokio-rs/topcoat/pull/582))
+
+### Other
+
+- fix docs
+
+## [0.11.0](https://github.com/tokio-rs/topcoat/compare/topcoat-view-v0.10.0...topcoat-view-v0.11.0) - 2026-10-24
+
+### Added
+
+- *(ui)* [**breaking**] add popover component and reusable floating utilities, add `element_id(cx)` ([#516](https://github.com/tokio-rs/topcoat/pull/516))
+
+### Fixed
+
+- *(view)* recursion limit checking Send bound on big views ([#515](https://github.com/tokio-rs/topcoat/pull/515))
+- *(view)* improve component go-to-definition ([#502](https://github.com/tokio-rs/topcoat/pull/502))
+
+### Other
+
+- format
+
 ## [0.10.0](https://github.com/tokio-rs/topcoat/compare/topcoat-view-v0.9.0...topcoat-view-v0.10.0) - 2026-10-03
 
 ### Fixed

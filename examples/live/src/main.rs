@@ -8,7 +8,7 @@ use topcoat::{
     asset::{AssetBundle, RouterBuilderAssetExt},
     context::Cx,
     router::{RouterBuilderDiscoverExt, Slot, error::redirect, href, layout, module_router, page},
-    runtime::RouterBuilderRuntimeExt,
+    runtime::RuntimeLayer,
     view::{View, view},
 };
 
@@ -19,9 +19,9 @@ async fn main() {
     topcoat::start(
         module_router!()
             .assets(AssetBundle::load().unwrap())
-            .app_context(Chat::default())
+            .with(Chat::default())
             .discover()
-            .runtime()
+            .layer(RuntimeLayer::new())
             .build(),
     )
     .await
@@ -34,7 +34,7 @@ async fn page(cx: &Cx) -> Result<()> {
 }
 
 #[layout]
-async fn layout(slot: Slot<'_>) -> Result<impl View> {
+async fn layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html>

@@ -38,8 +38,17 @@ pub mod htmx;
 #[cfg(feature = "icon")]
 pub mod icon;
 
+#[cfg(feature = "l10n")]
+pub mod l10n;
+
 #[cfg(feature = "mail")]
 pub mod mail;
+
+#[cfg(feature = "metadata")]
+pub mod metadata;
+
+#[cfg(feature = "openapi")]
+pub mod openapi;
 
 #[cfg(feature = "router")]
 pub mod router;

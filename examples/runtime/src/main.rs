@@ -10,7 +10,7 @@ use topcoat::{
     asset::{AssetBundle, RouterBuilderAssetExt},
     context::Cx,
     router::{RouterBuilderDiscoverExt, Slot, error::redirect, href, layout, module_router, page},
-    runtime::{RouterBuilderRuntimeExt, link},
+    runtime::{RuntimeLayer, link},
     view::{View, view},
 };
 
@@ -20,7 +20,7 @@ async fn main() {
         module_router!()
             .assets(AssetBundle::load().unwrap())
             .discover()
-            .runtime()
+            .layer(RuntimeLayer::new())
             .build(),
     )
     .await
@@ -33,7 +33,7 @@ async fn page(cx: &Cx) -> Result<()> {
 }
 
 #[layout]
-async fn layout(slot: Slot<'_>) -> Result<impl View> {
+async fn layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html>

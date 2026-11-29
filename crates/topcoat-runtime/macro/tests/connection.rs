@@ -26,7 +26,7 @@ use topcoat::{
         error::{bad_request, redirect},
         page, to_bytes,
     },
-    runtime::{RUNTIME_PROTOCOL, RouterBuilderRuntimeExt, connected, shard, signal},
+    runtime::{RUNTIME_PROTOCOL, RuntimeLayer, connected, shard, signal},
     view::{View, emit, live, view},
 };
 
@@ -85,7 +85,7 @@ impl Drop for NotifyOnDrop {
 
 /// Renders until its run is stopped, reporting when that happens.
 #[page("/endless")]
-async fn endless() -> Result<impl View> {
+async fn endless(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <main>
             (live! {
@@ -100,7 +100,7 @@ async fn endless() -> Result<impl View> {
 
 /// Updates a live region after its first render.
 #[shard]
-async fn ticker() -> Result<impl View> {
+async fn ticker(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         (live! {
             emit! { <p>"tick"</p> }?;
@@ -111,7 +111,7 @@ async fn ticker() -> Result<impl View> {
 
 /// Hosts a live shard, whose updates travel with the page's run.
 #[page("/shards")]
-async fn shards() -> Result<impl View> {
+async fn shards(cx: &Cx) -> Result<impl View> {
     Ok(view! { <main>ticker()</main> })
 }
 
@@ -143,7 +143,7 @@ async fn feed(cx: &Cx, label: String) -> Result<impl View> {
 
 /// Redirects before rendering any content.
 #[page("/away")]
-async fn away() -> Result<impl View> {
+async fn away(cx: &Cx) -> Result<impl View> {
     let redirected: Result<()> = Err(redirect("/target").into());
     redirected?;
     Ok(view! { <p>"never"</p> })
@@ -151,7 +151,7 @@ async fn away() -> Result<impl View> {
 
 /// Returns an error before rendering any content.
 #[page("/broken")]
-async fn broken() -> Result<impl View> {
+async fn broken(cx: &Cx) -> Result<impl View> {
     let failed: Result<()> = Err(bad_request("broken").into());
     failed?;
     Ok(view! { <p>"never"</p> })
@@ -166,11 +166,10 @@ fn builder() -> RouterBuilder {
         .page(away)
         .page(broken)
         .route(feed)
-        .runtime()
 }
 
 fn router() -> Router {
-    builder().build()
+    builder().layer(RuntimeLayer::new()).build()
 }
 
 /// Starts a server on an available port. Sending on the returned channel
@@ -442,7 +441,10 @@ async fn stopping_a_run_drops_its_render() {
 
 #[tokio::test]
 async fn a_connection_refuses_new_runs_beyond_its_limit_until_one_stops() {
-    let (addr, shutdown_tx, server) = serve(builder().max_runs_per_connection(2).build()).await;
+    let router = builder()
+        .layer(RuntimeLayer::new().max_runs_per_connection(2))
+        .build();
+    let (addr, shutdown_tx, server) = serve(router).await;
     let mut client = connect(addr, "/slow").await;
 
     // Both runs stay open while connected.

@@ -1,39 +1,57 @@
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::{
-    FnArg, ItemFn, Pat, ReturnType,
+    Pat, ReturnType, Token,
     parse::{Parse, ParseStream},
+    punctuated::Punctuated,
     spanned::Spanned,
 };
-use topcoat_core_grammar::{
-    ParseOption,
+use topcoat_core_grammar::common::{
+    ParseOption, SignatureExt, lenient,
     paths::{topcoat_context, topcoat_inventory, topcoat_router, topcoat_view, topcoat_view_macro},
 };
 
-use super::common::HandlerPath;
+use super::common::{HandlerPath, RouteContext};
 
 pub struct LayoutAttr {
-    path: Option<HandlerPath>,
+    pub path: Option<HandlerPath>,
+    /// The comma between the path and the `with(...)` entries.
+    pub comma: Option<Token![,]>,
+    pub context: Punctuated<RouteContext, Token![,]>,
 }
 
 impl Parse for LayoutAttr {
     fn parse(input: ParseStream) -> syn::Result<Self> {
+        let path = input.call(HandlerPath::parse_option)?;
         Ok(Self {
-            path: input.call(HandlerPath::parse_option)?,
+            comma: if path.is_some() && !input.is_empty() {
+                Some(input.parse()?)
+            } else {
+                None
+            },
+            path,
+            context: Punctuated::parse_terminated(input)?,
         })
     }
 }
 
+#[cfg(feature = "pretty")]
+impl topcoat_core_grammar::common::pretty::PrettyPrint for LayoutAttr {
+    fn pretty_print(&self, printer: &mut topcoat_core_grammar::common::pretty::Printer<'_>) {
+        self.path.pretty_print(printer);
+        RouteContext::pretty_print_entries(printer, self.comma.as_ref(), &self.context);
+    }
+}
+
 /// The annotated `async fn` that becomes a layout: a component taking the
-/// child content as its `slot` parameter and, optionally, the request
-/// context as `cx`.
+/// request context as `cx` and the child content as its `slot` parameter.
 pub struct LayoutItem {
-    item: ItemFn,
+    item: lenient::ItemFn,
 }
 
 impl Parse for LayoutItem {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let item: ItemFn = input.parse()?;
+        let item: lenient::ItemFn = input.parse()?;
         if item.sig.asyncness.is_none() {
             return Err(syn::Error::new(
                 item.sig.fn_token.span(),
@@ -47,33 +65,22 @@ impl Parse for LayoutItem {
             ));
         }
 
-        let (mut slot, mut cx) = (false, false);
-        for arg in &item.sig.inputs {
-            let FnArg::Typed(pat_type) = arg else {
-                return Err(syn::Error::new_spanned(
-                    arg,
-                    "layout functions cannot take a `self` receiver",
-                ));
-            };
-            let seen = match &*pat_type.pat {
-                Pat::Ident(pat) if pat.ident == "slot" => &mut slot,
-                Pat::Ident(pat) if pat.ident == "cx" => &mut cx,
-                _ => &mut true,
-            };
-            if *seen {
-                return Err(syn::Error::new_spanned(
-                    pat_type,
-                    "layout functions only accept a `slot: Slot<'_>` and an optional `cx: &Cx` parameter",
-                ));
-            }
-            *seen = true;
-        }
-        if !slot {
+        item.sig.cx_param()?;
+        let mut params = item.sig.params();
+        let slot = params.next();
+        if !slot.is_some_and(|slot| matches!(&*slot.pat, Pat::Ident(pat) if pat.ident == "slot")) {
             return Err(syn::Error::new_spanned(
                 &item.sig,
-                "layout functions must take a `slot: Slot<'_>` parameter",
+                "layout functions must take a `slot: Slot<'_>` parameter after `cx`",
             ));
         }
+        if let Some(extra) = params.next() {
+            return Err(syn::Error::new_spanned(
+                extra,
+                "layout functions only take `cx: &Cx` and `slot: Slot<'_>`",
+            ));
+        }
+        drop(params);
 
         Ok(Self { item })
     }
@@ -105,9 +112,18 @@ impl ToTokens for Layout {
         let item = &self.1.item;
         let ident = &item.sig.ident;
 
+        // The component's marker is only a type, so a constant holding it
+        // makes the layout's name a value for `router.layout(...)`.
+        let vis = &item.vis;
+        let docs = item.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
         let component = quote! {
             #[#topcoat_view_macro::component]
             #item
+
+            #(#docs)*
+            #[doc(hidden)]
+            #[allow(non_upper_case_globals)]
+            #vis const #ident: #ident = #ident { __marker: ::core::marker::PhantomData };
         };
 
         let render = quote! {
@@ -126,6 +142,7 @@ impl ToTokens for Layout {
                 ))
             }
         };
+        let context = RouteContext::context_method(&attr.context);
         let (layout, submit_as) =
             if let Some(path) = attr.path.as_ref().and_then(HandlerPath::absolute) {
                 let layout = quote! {
@@ -134,6 +151,8 @@ impl ToTokens for Layout {
                             const PATH: &#topcoat_router::Path = #topcoat_router::Path::new(#path);
                             PATH
                         }
+
+                        #context
 
                         #render
                     }
@@ -151,6 +170,8 @@ impl ToTokens for Layout {
                         }
 
                         #relative_path
+
+                        #context
 
                         #render
                     }
@@ -188,21 +209,19 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_slot_parameter() {
-        syn::parse_str::<LayoutItem>(
-            "async fn shell(slot: Slot<'_>) -> Result<impl View> { todo!() }",
-        )
-        .unwrap();
+    fn attr_accepts_context_entries_with_or_without_a_path() {
+        let attr: LayoutAttr = syn::parse_str("with(a)").unwrap();
+        assert!(attr.path.is_none());
+        assert_eq!(attr.context.len(), 1);
+        let attr: LayoutAttr = syn::parse_str("\"/admin\", with(a), with(b)").unwrap();
+        assert!(attr.path.is_some());
+        assert_eq!(attr.context.len(), 2);
     }
 
     #[test]
-    fn accepts_cx_and_slot_in_any_order() {
+    fn accepts_cx_and_slot() {
         syn::parse_str::<LayoutItem>(
             "async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> { todo!() }",
-        )
-        .unwrap();
-        syn::parse_str::<LayoutItem>(
-            "async fn shell(slot: Slot<'_>, cx: &Cx) -> Result<impl View> { todo!() }",
         )
         .unwrap();
     }
@@ -210,7 +229,7 @@ mod tests {
     #[test]
     fn rejects_non_async_fn() {
         assert!(
-            parse_err("fn shell(slot: Slot<'_>) -> Result<impl View> { todo!() }")
+            parse_err("fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> { todo!() }")
                 .contains("must be async")
         );
     }
@@ -218,8 +237,16 @@ mod tests {
     #[test]
     fn rejects_missing_return_type() {
         assert!(
-            parse_err("async fn shell(slot: Slot<'_>) {}").contains("must declare a return type")
+            parse_err("async fn shell(cx: &Cx, slot: Slot<'_>) {}")
+                .contains("must declare a return type")
         );
+    }
+
+    #[test]
+    fn rejects_a_missing_or_misplaced_context_parameter() {
+        let err =
+            parse_err("async fn shell(slot: Slot<'_>, cx: &Cx) -> Result<impl View> { todo!() }");
+        assert!(err.contains("cx: &Cx"));
     }
 
     #[test]
@@ -231,25 +258,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_self_receiver() {
-        let err =
-            parse_err("async fn shell(&self, slot: Slot<'_>) -> Result<impl View> { todo!() }");
-        assert!(err.contains("cannot take a `self` receiver"));
-    }
-
-    #[test]
-    fn rejects_unknown_parameter_names() {
+    fn rejects_extra_parameters() {
         let err = parse_err(
-            "async fn shell(slot: Slot<'_>, body: Form<A>) -> Result<impl View> { todo!() }",
+            "async fn shell(cx: &Cx, slot: Slot<'_>, body: Form<A>) -> Result<impl View> { todo!() }",
         );
-        assert!(err.contains("only accept"));
-    }
-
-    #[test]
-    fn rejects_duplicate_slot_parameters() {
-        let err = parse_err(
-            "async fn shell(slot: Slot<'_>, slot: Slot<'_>) -> Result<impl View> { todo!() }",
-        );
-        assert!(err.contains("only accept"));
+        assert!(err.contains("only take"));
     }
 }

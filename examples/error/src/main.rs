@@ -5,6 +5,7 @@ mod rewritten;
 
 use topcoat::{
     Result,
+    context::Cx,
     router::{
         Slot, StatusCode,
         error::{ForbiddenError, NotFoundError},
@@ -19,27 +20,17 @@ async fn main() {
 }
 
 #[page]
-async fn home() -> Result<impl View> {
+async fn home(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <h1>"Error handling"</h1>
         <ul>
             <li>
-                <a
-                    href=(href!(
-                        crate::posts::post_id::post,
-                        crate::posts::post_id::PostId(1),
-                    ))
-                >
+                <a href=(href!(crate::posts::post_id::post, crate::posts::post_id: 1))>
                     "An existing post"
                 </a>
             </li>
             <li>
-                <a
-                    href=(href!(
-                        crate::posts::post_id::post,
-                        crate::posts::post_id::PostId(7),
-                    ))
-                >
+                <a href=(href!(crate::posts::post_id::post, crate::posts::post_id: 7))>
                     "A missing post (404)"
                 </a>
             </li>
@@ -54,7 +45,7 @@ async fn home() -> Result<impl View> {
 // An error keeps its type on the way out, so an error boundary around the slot
 // can downcast it and replace the page with a branded error page.
 #[layout]
-async fn root_layout(slot: Slot<'_>) -> Result<impl View> {
+async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     Ok(view! {
         <html>
             <body>

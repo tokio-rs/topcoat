@@ -13,7 +13,7 @@ use std::{
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 use topcoat_core::{
-    context::{Cx, try_request_context},
+    context::{Cx, try_context},
     error::{Error, Result},
 };
 use tower::ServiceExt;
@@ -240,7 +240,7 @@ where
             // Reassemble the http request the middleware operates on from the
             // parts stored on the context, and slip it the relay over which
             // `TowerNext` calls back into this chain.
-            let parts = try_request_context::<http::request::Parts>(cx)
+            let parts = try_context::<http::request::Parts>(cx)
                 .expect("router context contains parts")
                 .clone();
             let mut request = Request::from_parts(parts, body);
@@ -496,9 +496,9 @@ fn recover(error: BoxError) -> Error {
 /// It accepts compatible request bodies yielding [`Bytes`]. Routing failures
 /// and handler panics become HTTP responses rather than service errors.
 ///
-/// The service is `Clone`, `Send`, `Sync`, and infallible, satisfying the
-/// bounds tower servers commonly require. Clones are cheap and share the
-/// router's routing tables and app context.
+/// The service implements `Clone`, `Send`, and `Sync` and has an infallible
+/// error type, as Tower servers commonly require. Clones share the routing
+/// tables and context values, so they are cheap to create.
 ///
 /// The router matches the URI exactly as the service receives it, and
 /// generates its URLs from its own absolute
@@ -572,11 +572,11 @@ mod tests {
     };
 
     use http::{HeaderValue, StatusCode, request::Parts};
-    use topcoat_core::context::{Cx, request_context, try_request_context};
+    use topcoat_core::context::{Cx, context, try_context};
 
     use super::*;
     use crate::{
-        Method, RouteFn, RouteFuture, Router, Terminal,
+        Handler, Method, RouteEntry, RouteFn, RouteFuture, Router, Terminal,
         error::{NotFoundError, not_found},
         request::Bytes,
         response::IntoResponse,
@@ -604,12 +604,22 @@ mod tests {
             .body(())
             .unwrap()
             .into_parts();
-        Cx::default().with(parts)
+        Cx::new().with(parts)
+    }
+
+    /// A route entry that runs `route` without layers of its own.
+    fn entry(route: &RouteFn) -> RouteEntry<'_> {
+        RouteEntry {
+            handler: Handler::Route(route),
+            layers: &[],
+            context: None,
+        }
     }
 
     /// Runs a request through `layer` wrapped directly around `route`.
     fn run(layer: &dyn Layer, cx: &Cx, route: &RouteFn) -> Result<Response> {
-        let next = Next::new(&[], Terminal::Route(route));
+        let entry = entry(route);
+        let next = Next::new(&[], Terminal::Route(&entry));
         block_on(layer.handle(cx, Body::empty(), next))
     }
 
@@ -934,11 +944,7 @@ mod tests {
         // child scope; the caller's own context still holds the original
         // request.
         assert_eq!(&body_bytes(response)[..], b"marked");
-        assert!(
-            !request_context::<Parts>(&cx)
-                .headers
-                .contains_key("x-tower")
-        );
+        assert!(!context::<Parts>(&cx).headers.contains_key("x-tower"));
     }
 
     #[test]
@@ -964,16 +970,17 @@ mod tests {
         assert_eq!(&body_bytes(response)[..], b"short");
         // The chain never ran, so the parts stay on the context for outer
         // layers and error rendering.
-        assert!(try_request_context::<Parts>(&cx).is_some());
+        assert!(try_context::<Parts>(&cx).is_some());
     }
 
     #[test]
     fn chain_errors_tunnel_through_unchanged() {
         let layer = TowerLayer::new(tower::layer::util::Identity::new());
         let route = RouteFn::new(Method::GET, path("/missing"), not_found_route);
+        let entry = entry(&route);
         let cx = cx_for("/missing");
 
-        let next = Next::new(&[], Terminal::Route(&route));
+        let next = Next::new(&[], Terminal::Route(&entry));
         let result = block_on(layer.handle(&cx, Body::empty(), next));
 
         // The 404 comes back out as the original typed error, not a response.
@@ -991,9 +998,10 @@ mod tests {
         // still be recovered on the way out.
         let layer = TowerLayer::new(tower::timeout::TimeoutLayer::new(Duration::from_mins(1)));
         let route = RouteFn::new(Method::GET, path("/missing"), not_found_route);
+        let entry = entry(&route);
         let cx = cx_for("/missing");
 
-        let next = Next::new(&[], Terminal::Route(&route));
+        let next = Next::new(&[], Terminal::Route(&entry));
         let result = block_on(layer.handle(&cx, Body::empty(), next));
 
         assert!(

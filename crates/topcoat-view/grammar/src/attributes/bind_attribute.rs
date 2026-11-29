@@ -3,7 +3,7 @@ use syn::{
     Token,
     parse::{Parse, ParseStream},
 };
-use topcoat_core_grammar::{ParseOption, paths::topcoat_runtime};
+use topcoat_core_grammar::common::{ParseOption, paths::topcoat_runtime};
 
 use crate::{
     attributes::{
@@ -48,12 +48,12 @@ impl LowerAttribute for BindAttribute {
                     let __value = #value;
                     let __is_static = __value.is_static();
                     let (__evaluated, __js) = __value.into_evaluated_and_js();
-                    __attrs.insert(__cx, __key.clone(), __evaluated);
+                    __attrs.insert(cx, __key.clone(), __evaluated);
                     let __binding_key = ::std::format!("data-topcoat-bind:{}", __key);
                     if __is_static {
                         __attrs.remove(&__binding_key);
                     } else {
-                        __attrs.insert(__cx, __binding_key, __js);
+                        __attrs.insert(cx, __binding_key, __js);
                     }
                 }
             },
@@ -79,8 +79,8 @@ impl ParseOption for BindAttribute {
 }
 
 #[cfg(feature = "pretty")]
-impl topcoat_core_grammar::pretty::PrettyPrint for BindAttribute {
-    fn pretty_print(&self, printer: &mut topcoat_core_grammar::pretty::Printer<'_>) {
+impl topcoat_core_grammar::common::pretty::PrettyPrint for BindAttribute {
+    fn pretty_print(&self, printer: &mut topcoat_core_grammar::common::pretty::Printer<'_>) {
         self.colon.pretty_print(printer);
         self.key.pretty_print(printer);
         self.eq.pretty_print(printer);

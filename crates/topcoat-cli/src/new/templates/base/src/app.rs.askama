@@ -9,6 +9,7 @@ use topcoat::{
 {%- else %}
     asset::{AssetBundle, RouterBuilderAssetExt, asset},
 {%- endif %}
+    context::Cx,
 {%- if font.is_some() %}
 {%- if discover %}
     font::{Font, fontsource::fontsource_font},
@@ -34,7 +35,7 @@ use topcoat::{
     router::{Router,{% if toasty %} RouterBuilder,{% endif %} Slot,{% if example %} href,{% endif %} layout, page},
 {%- endmatch %}
 {%- if interaction == Interaction::Topcoat %}
-    runtime::RouterBuilderRuntimeExt,
+    runtime::RuntimeLayer,
 {%- endif %}
 {%- if tailwind %}
     tailwind,
@@ -102,12 +103,12 @@ pub fn router() -> Router {
 {%- endif %}
 {%- endif %}
 {%- if example && !toasty %}
-        .app_context(crate::features::todo::Todos::default())
+        .with(crate::features::todo::Todos::default())
 {%- endif %}
         .assets(AssetBundle::load().unwrap())
 {%- if interaction == Interaction::Topcoat %}
         // Lets the browser runtime rerun pages; register it after other layers.
-        .runtime()
+        .layer(RuntimeLayer::new())
 {%- endif %}
 {%- if !toasty %}
         .build()
@@ -115,7 +116,7 @@ pub fn router() -> Router {
 }
 
 #[layout{{ paths.page("/") }}]
-async fn root(slot: Slot<'_>) -> Result<impl View> {
+async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html lang="en">
@@ -174,7 +175,7 @@ async fn root(slot: Slot<'_>) -> Result<impl View> {
 {%- endif %}
 
 #[page{{ paths.page("/") }}]
-async fn home() -> Result<impl View> {
+async fn home(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <main{{ classes.main }}>
 {%- if ui %}

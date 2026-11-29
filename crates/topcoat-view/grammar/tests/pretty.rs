@@ -1,6 +1,6 @@
 use std::{fmt::Write, path::Path};
 
-use topcoat_core_grammar::pretty::{Registry, pretty_print_str};
+use topcoat_core_grammar::common::pretty::{Registry, pretty_print_str};
 use topcoat_view_grammar::view::View;
 
 fn diff(expected: &str, actual: &str) -> String {
@@ -33,11 +33,11 @@ fn diff(expected: &str, actual: &str) -> String {
 
 fn registry() -> Registry {
     let mut registry = Registry::new();
-    registry.register_macro::<View>("view");
-    registry.register_macro::<topcoat_view_grammar::attributes::Attributes>("attributes");
-    registry.register_macro::<topcoat_view_grammar::class::Class>("class");
-    registry.register_macro::<topcoat_view_grammar::live::Live>("live");
-    registry.register_macro::<topcoat_view_grammar::live::Emit>("emit");
+    registry.register_function_like::<View>("view");
+    registry.register_function_like::<topcoat_view_grammar::attributes::Attributes>("attributes");
+    registry.register_function_like::<topcoat_view_grammar::class::Class>("class");
+    registry.register_function_like::<topcoat_view_grammar::live::Live>("live");
+    registry.register_function_like::<topcoat_view_grammar::live::Emit>("emit");
     registry
 }
 
@@ -114,17 +114,13 @@ fixture_test!(if_else_if_else);
 fixture_test!(for_loop);
 fixture_test!(keyed_for_loop);
 fixture_test!(match_expr);
+fixture_test!(match_guard);
 
 // -- Components --------------------------------------------------------------
 
 fixture_test!(component_empty);
 fixture_test!(component_with_child);
 fixture_test!(component_with_children);
-
-// -- Explicit context --------------------------------------------------------
-
-fixture_test!(explicit_cx);
-fixture_test!(explicit_cx_multiline);
 
 // -- Class lists --------------------------------------------------------------
 
@@ -142,7 +138,6 @@ fixture_test!(local_binding_typed);
 
 fixture_test!(live_single_emit);
 fixture_test!(live_statements);
-fixture_test!(live_explicit_cx);
 
 // -- DOCTYPE -----------------------------------------------------------------
 

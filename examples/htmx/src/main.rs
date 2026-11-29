@@ -12,13 +12,9 @@ use topcoat::{
 
 #[tokio::main]
 async fn main() {
-    topcoat::start(
-        module_router!()
-            .app_context(Counter(AtomicU64::new(0)))
-            .build(),
-    )
-    .await
-    .unwrap();
+    topcoat::start(module_router!().with(Counter(AtomicU64::new(0))).build())
+        .await
+        .unwrap();
 }
 
 #[layout]
@@ -46,7 +42,7 @@ async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
 }
 
 #[page]
-async fn home() -> Result<impl View> {
+async fn home(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <h1>
             "Count: "

@@ -1,13 +1,13 @@
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::{
-    FnArg, ItemFn, Pat, ReturnType,
+    Pat, ReturnType,
     parse::{Parse, ParseStream},
     parse_quote,
     spanned::Spanned,
 };
 
-use crate::paths::topcoat_context;
+use crate::common::{SignatureExt, lenient, paths::topcoat_context};
 
 mod kw {
     use syn::custom_keyword;
@@ -39,37 +39,25 @@ impl Parse for MemoizeAttr {
     }
 }
 
+#[cfg(feature = "pretty")]
+impl crate::common::pretty::PrettyPrint for MemoizeAttr {
+    fn pretty_print(&self, printer: &mut crate::common::pretty::Printer<'_>) {
+        if let Some(as_ref) = &self.as_ref {
+            printer.move_cursor(as_ref.span.start());
+            "as_ref".pretty_print(printer);
+            printer.move_cursor(as_ref.span.end());
+        }
+    }
+}
+
 pub struct MemoizeItem {
-    item: ItemFn,
+    item: lenient::ItemFn,
 }
 
 impl Parse for MemoizeItem {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let item: ItemFn = input.parse()?;
-        let mut has_cx = false;
-        for arg in &item.sig.inputs {
-            match arg {
-                FnArg::Receiver(r) => {
-                    return Err(syn::Error::new_spanned(
-                        r,
-                        "memoize functions cannot take a `self` receiver",
-                    ));
-                }
-                FnArg::Typed(pat_type) => {
-                    if let Pat::Ident(pi) = &*pat_type.pat
-                        && pi.ident == "cx"
-                    {
-                        has_cx = true;
-                    }
-                }
-            }
-        }
-        if !has_cx {
-            return Err(syn::Error::new_spanned(
-                &item.sig,
-                "memoize functions must take a `cx: &Cx` parameter",
-            ));
-        }
+        let item: lenient::ItemFn = input.parse()?;
+        item.sig.cx_param()?;
         Ok(Self { item })
     }
 }
@@ -101,6 +89,7 @@ impl ToTokens for Memoize {
         let sig = &item.sig;
         let ident = &sig.ident;
         let asyncness = &sig.asyncness;
+        let inner_attrs = &item.block.inner_attrs;
         let body_stmts = &item.block.stmts;
 
         let mut generics = sig.generics.clone();
@@ -113,24 +102,17 @@ impl ToTokens for Memoize {
         let mut closure_pats: Vec<TokenStream> = Vec::new();
         let mut destructures: Vec<TokenStream> = Vec::new();
 
-        for arg in &sig.inputs {
-            let FnArg::Typed(pat_type) = arg else {
-                continue;
-            };
-            if let Pat::Ident(pi) = &*pat_type.pat
-                && pi.ident == "cx"
-            {
-                let span = pi.span();
-                // Keep the written type so its import counts as used.
-                let cx_type = match &*pat_type.ty {
-                    syn::Type::Reference(reference) if reference.lifetime.is_none() => {
-                        reference.elem.to_token_stream()
-                    }
-                    _ => quote! { #topcoat_context::Cx },
-                };
-                new_inputs.push(quote_spanned! {span=> cx: &'__cx #cx_type });
-                continue;
+        let cx_param = sig.cx_param().expect("validated by MemoizeItem");
+        // Keep the written type so its import counts as used.
+        let cx_type = match &*cx_param.ty {
+            syn::Type::Reference(reference) if reference.lifetime.is_none() => {
+                reference.elem.to_token_stream()
             }
+            _ => quote! { #topcoat_context::Cx },
+        };
+        new_inputs.push(quote_spanned! {cx_param.pat.span()=> cx: &'__cx #cx_type });
+
+        for pat_type in sig.params() {
             let ty = &pat_type.ty;
             let pat = &pat_type.pat;
             let is_ref = matches!(&**ty, syn::Type::Reference(_));
@@ -179,7 +161,7 @@ impl ToTokens for Memoize {
                     async |cx, (#(#closure_pats,)*)| {
                         let cx = &cx;
                         #(#destructures)*
-                        #(#body_stmts)*
+                        #body_stmts
                     },
                 ).await
             }
@@ -192,7 +174,7 @@ impl ToTokens for Memoize {
                     |cx, (#(#closure_pats,)*)| {
                         let cx = &cx;
                         #(#destructures)*
-                        #(#body_stmts)*
+                        #body_stmts
                     },
                 )
             }
@@ -209,6 +191,7 @@ impl ToTokens for Memoize {
             #vis #asyncness fn #ident #generics (#(#new_inputs,)*) -> #output_type
             #where_clause
             {
+                #(#inner_attrs)*
                 #output
             }
         }
@@ -219,6 +202,21 @@ impl ToTokens for Memoize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_inner_attributes_on_the_function() {
+        let memoize = Memoize::parse(
+            TokenStream::new(),
+            quote! { fn add(cx: &Cx, x: i32) -> i32 { #![allow(unused)] x } },
+        )
+        .unwrap();
+        let item: syn::ItemFn = syn::parse2(memoize.to_token_stream()).unwrap();
+        assert!(
+            item.attrs
+                .iter()
+                .any(|attr| matches!(attr.style, syn::AttrStyle::Inner(_)))
+        );
+    }
 
     #[test]
     fn parses_empty_arguments() {
@@ -235,5 +233,21 @@ mod tests {
     #[test]
     fn rejects_unknown_argument() {
         assert!(syn::parse_str::<MemoizeAttr>("cloned").is_err());
+    }
+
+    #[cfg(feature = "pretty")]
+    #[test]
+    fn formats_the_arguments() {
+        use crate::common::pretty::{Registry, pretty_print_str};
+
+        // `rustfmt` lays out the attribute at file level, so it is formatted
+        // inside a macro body that `rustfmt` does not reach.
+        let mut registry = Registry::new();
+        registry
+            .register_function_like::<syn::Item>("wrap")
+            .register_attribute::<MemoizeAttr>("memoize");
+        let output =
+            pretty_print_str(&registry, "wrap! { #[memoize(  as_ref  )] fn f() {} }").unwrap();
+        assert!(output.contains("#[memoize(as_ref)]"), "{output}");
     }
 }

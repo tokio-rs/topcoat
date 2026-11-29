@@ -1,5 +1,5 @@
 use quote::quote;
-use topcoat_core_grammar::testing::assert_deterministic;
+use topcoat_core_grammar::common::testing::assert_deterministic;
 use topcoat_view_grammar::{
     attributes::Attributes,
     class::Class,
@@ -13,7 +13,7 @@ use topcoat_view_grammar::{
 fn view() {
     let inputs = [
         r#"<!DOCTYPE html> <p class="a b" id=(id)>"text " (value)</p> <br>"#,
-        r"cx => <ul> #[key(item.id)] for item in items { <li>(item.name)</li> } </ul>",
+        r"<ul> #[key(item.id)] for item in items { <li>(item.name)</li> } </ul>",
         r#"if ok { <p>"yes"</p> } else if other { "maybe" } else { <p>"no"</p> }"#,
         r#"match state { State::A => <p>"a"</p>, State::B => { <p>"b"</p> <p>"c"</p> } }"#,
         r#"let label = format!("{n}"); <p>(label)</p>"#,
@@ -33,7 +33,6 @@ fn live() {
     assert_deterministic(|| {
         syn::parse_str::<Live>(r#"emit! { "Loading" }?; let x = fetch().await?; emit! { (x) }"#)
     });
-    assert_deterministic(|| syn::parse_str::<Live>(r#"cx => emit! { <p>"Ready"</p> }"#));
 }
 
 #[test]

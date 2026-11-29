@@ -1,47 +1,70 @@
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{
-    FnArg, ItemFn, Pat, ReturnType,
+    FnArg, Pat, ReturnType, Token,
     parse::{Parse, ParseStream},
     parse_quote,
+    punctuated::Punctuated,
     spanned::Spanned,
 };
-use topcoat_core_grammar::{
-    ParseOption,
+use topcoat_core_grammar::common::{
+    ParseOption, SignatureExt, lenient,
     paths::{topcoat_context, topcoat_inventory, topcoat_router, topcoat_view, topcoat_view_macro},
 };
 
 use super::{
-    common::{HandlerArg, HandlerArgs, HandlerPath},
+    common::{HandlerPath, HandlerSignatureExt, RouteContext},
     method::Methods,
 };
 
 pub struct PageAttr {
     /// The declared HTTP methods; the page serves `GET` when omitted.
-    methods: Option<Methods>,
-    path: Option<HandlerPath>,
+    pub methods: Option<Methods>,
+    pub path: Option<HandlerPath>,
+    /// The comma between the methods or path and the `with(...)` entries.
+    pub comma: Option<Token![,]>,
+    pub context: Punctuated<RouteContext, Token![,]>,
 }
 
 impl Parse for PageAttr {
     fn parse(input: ParseStream) -> syn::Result<Self> {
+        let methods = Methods::parse_option(input)?;
+        let path = input.call(HandlerPath::parse_option)?;
         Ok(Self {
-            methods: Methods::parse_option(input)?,
-            path: input.call(HandlerPath::parse_option)?,
+            comma: if (methods.is_some() || path.is_some()) && !input.is_empty() {
+                Some(input.parse()?)
+            } else {
+                None
+            },
+            methods,
+            path,
+            context: Punctuated::parse_terminated(input)?,
         })
     }
 }
 
-/// The annotated `async fn` that becomes a page: a component taking,
-/// optionally, the request context as `cx` and the request body as one
-/// parameter of any pattern, such as `Form(input): Form<T>`.
+#[cfg(feature = "pretty")]
+impl topcoat_core_grammar::common::pretty::PrettyPrint for PageAttr {
+    fn pretty_print(&self, printer: &mut topcoat_core_grammar::common::pretty::Printer<'_>) {
+        self.methods.pretty_print(printer);
+        if self.methods.is_some() && self.path.is_some() {
+            " ".pretty_print(printer);
+        }
+        self.path.pretty_print(printer);
+        RouteContext::pretty_print_entries(printer, self.comma.as_ref(), &self.context);
+    }
+}
+
+/// The annotated `async fn` that becomes a page: a component taking the
+/// request context as `cx` and, optionally, the request body as one parameter
+/// of any pattern, such as `Form(input): Form<T>`.
 pub struct PageItem {
-    item: ItemFn,
-    args: HandlerArgs,
+    item: lenient::ItemFn,
 }
 
 impl Parse for PageItem {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let item: ItemFn = input.parse()?;
+        let item: lenient::ItemFn = input.parse()?;
         if item.sig.asyncness.is_none() {
             return Err(syn::Error::new(
                 item.sig.fn_token.span(),
@@ -55,20 +78,9 @@ impl Parse for PageItem {
             ));
         }
 
-        let args = HandlerArgs::parse(&item, "page")?;
-        for (arg, input) in args.iter().zip(&item.sig.inputs) {
-            let (HandlerArg::Cx, FnArg::Typed(pat_type)) = (arg, input) else {
-                continue;
-            };
-            if !matches!(&*pat_type.pat, Pat::Ident(pat) if pat.ident == "cx") {
-                return Err(syn::Error::new_spanned(
-                    pat_type,
-                    "the request context parameter must be named `cx`",
-                ));
-            }
-        }
-
-        Ok(Self { item, args })
+        item.sig.cx_param()?;
+        item.sig.request_param()?;
+        Ok(Self { item })
     }
 }
 
@@ -96,30 +108,40 @@ impl ToTokens for Page {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let attr = &self.0;
         let item = &self.1.item;
-        let args = &self.1.args;
         let ident = &item.sig.ident;
+        let request_ty = item
+            .sig
+            .request_param()
+            .expect("validated by PageItem")
+            .map(|pat_type| &*pat_type.ty);
 
         // The component takes the request body as its `body` prop, so a body
         // parameter bound to another pattern is rebound from `body` inside.
         let mut face = item.clone();
-        for (arg, input) in args.iter().zip(&mut face.sig.inputs) {
-            if let (HandlerArg::Request(_), FnArg::Typed(pat_type)) = (arg, input)
-                && !matches!(&*pat_type.pat, Pat::Ident(pat) if pat.ident == "body")
-            {
-                let pat = std::mem::replace(&mut *pat_type.pat, parse_quote! { body });
-                face.block
-                    .stmts
-                    .insert(0, parse_quote! { let #pat = body; });
-            }
+        if let Some(FnArg::Typed(pat_type)) = face.sig.inputs.iter_mut().nth(1)
+            && !matches!(&*pat_type.pat, Pat::Ident(pat) if pat.ident == "body")
+        {
+            let pat = std::mem::replace(&mut *pat_type.pat, parse_quote! { body });
+            let stmts = std::mem::take(&mut face.block.stmts);
+            face.block.stmts = quote! { let #pat = body; #stmts };
         }
+        // The component's marker is only a type, so a constant holding it
+        // makes the page's name a value for `router.page(...)`.
+        let vis = &item.vis;
+        let docs = item.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
         let component = quote! {
             #[#topcoat_view_macro::component]
             #face
+
+            #(#docs)*
+            #[doc(hidden)]
+            #[allow(non_upper_case_globals)]
+            #vis const #ident: #ident = #ident { __marker: ::core::marker::PhantomData };
         };
 
         // A request that fails to parse becomes the error the view's stream
         // yields, exactly like an error from the page body.
-        let (parse_request, body_prop) = match args.request() {
+        let (parse_request, body_prop) = match request_ty {
             Some(body_ty) => (
                 quote_spanned! {body_ty.span()=>
                     let body = <#body_ty as #topcoat_router::request::FromRequest>::from_request(&cx, body).await?;
@@ -152,6 +174,7 @@ impl ToTokens for Page {
             || quote! { #topcoat_router::Methods::Only(&[#topcoat_router::Method::GET]) },
             ToTokens::to_token_stream,
         );
+        let context = RouteContext::context_method(&attr.context);
         let id = quote! {
             fn id(&self) -> #topcoat_router::RouteId {
                 *ID
@@ -176,6 +199,8 @@ impl ToTokens for Page {
                             PATH
                         }
 
+                        #context
+
                         #render
                     }
                 };
@@ -197,6 +222,8 @@ impl ToTokens for Page {
 
                         #relative_path
 
+                        #context
+
                         #render
                     }
                 };
@@ -208,8 +235,8 @@ impl ToTokens for Page {
         let href_target = quote! {
             impl #topcoat_router::HrefTarget for #ident {
                 fn path<'cx>(&self, cx: &'cx #topcoat_context::Cx) -> &'cx #topcoat_router::Path {
-                    match #topcoat_router::route_endpoint(cx, *ID) {
-                        ::core::option::Option::Some(endpoint) => endpoint.path(),
+                    match #topcoat_router::route_path(cx, *ID) {
+                        ::core::option::Option::Some(path) => path,
                         ::core::option::Option::None => ::core::panic!(::core::concat!(
                             "page `",
                             ::core::stringify!(#ident),
@@ -282,65 +309,95 @@ mod tests {
     }
 
     #[test]
+    fn attr_accepts_context_entries_after_any_prefix() {
+        let cases = [
+            ("with(a)", 1),
+            ("with(a), with(b),", 2),
+            ("\"/about\", with(a)", 1),
+            ("POST, with(a)", 1),
+            ("POST \"/submit\", with(a), with(b)", 2),
+        ];
+        for (source, entries) in cases {
+            let attr: PageAttr = syn::parse_str(source).unwrap();
+            assert_eq!(attr.context.len(), entries, "{source}");
+        }
+    }
+
+    #[test]
+    fn attr_does_not_take_with_for_a_method() {
+        let attr: PageAttr = syn::parse_str("with(a)").unwrap();
+        assert!(attr.methods.is_none());
+        assert_eq!(attr.context.len(), 1);
+    }
+
+    #[test]
+    fn attr_rejects_context_entries_without_a_separating_comma() {
+        assert!(syn::parse_str::<PageAttr>("\"/about\" with(a)").is_err());
+        assert!(syn::parse_str::<PageAttr>("with(a) with(b)").is_err());
+    }
+
+    #[test]
+    fn attr_rejects_a_leading_comma() {
+        assert!(syn::parse_str::<PageAttr>(", with(a)").is_err());
+    }
+
+    #[test]
+    fn attr_rejects_unknown_entries() {
+        assert!(syn::parse_str::<PageAttr>("\"/about\", title(a)").is_err());
+    }
+
+    #[test]
+    fn attr_rejects_lowercase_methods() {
+        assert!(syn::parse_str::<PageAttr>("get \"/about\"").is_err());
+        assert!(syn::parse_str::<PageAttr>("[GET, post] \"/about\"").is_err());
+    }
+
+    fn request_param(source: &str) -> bool {
+        let item = syn::parse_str::<PageItem>(source).unwrap();
+        item.item.sig.request_param().unwrap().is_some()
+    }
+
+    #[test]
     fn accepts_async_fn_with_return_type() {
-        let item = syn::parse_str::<PageItem>("async fn home() -> Result { todo!() }").unwrap();
-        assert!(item.args.request().is_none());
+        assert!(!request_param(
+            "async fn home(cx: &Cx) -> Result { todo!() }"
+        ));
     }
 
     #[test]
     fn accepts_a_body_parameter() {
-        let item =
-            syn::parse_str::<PageItem>("async fn search(body: Form<Search>) -> Result { todo!() }")
-                .unwrap();
-        assert!(item.args.request().is_some());
-    }
-
-    #[test]
-    fn accepts_a_destructured_body_parameter() {
-        let item = syn::parse_str::<PageItem>(
-            "async fn search(Form(input): Form<Search>) -> Result { todo!() }",
-        )
-        .unwrap();
-        assert!(item.args.request().is_some());
-    }
-
-    #[test]
-    fn accepts_cx_and_body_in_any_order() {
-        syn::parse_str::<PageItem>(
-            "async fn search(cx: &Cx, body: Form<Search>) -> Result { todo!() }",
-        )
-        .unwrap();
-        syn::parse_str::<PageItem>(
-            "async fn search(body: Form<Search>, cx: &Cx) -> Result { todo!() }",
-        )
-        .unwrap();
+        assert!(request_param(
+            "async fn search(cx: &Cx, body: Form<Search>) -> Result { todo!() }"
+        ));
+        assert!(request_param(
+            "async fn search(cx: &Cx, Form(input): Form<Search>) -> Result { todo!() }"
+        ));
     }
 
     #[test]
     fn rejects_non_async_fn() {
-        assert!(parse_err("fn home() -> Result { todo!() }").contains("must be async"));
+        assert!(parse_err("fn home(cx: &Cx) -> Result { todo!() }").contains("must be async"));
     }
 
     #[test]
     fn rejects_missing_return_type() {
-        assert!(parse_err("async fn home() {}").contains("must declare a return type"));
+        assert!(parse_err("async fn home(cx: &Cx) {}").contains("must declare a return type"));
     }
 
     #[test]
-    fn rejects_self_receiver() {
-        let err = parse_err("async fn home(&self) -> Result { todo!() }");
-        assert!(err.contains("cannot take a `self` receiver"));
-    }
-
-    #[test]
-    fn rejects_a_misnamed_context_parameter() {
-        let err = parse_err("async fn home(context: &Cx) -> Result { todo!() }");
-        assert!(err.contains("must be named `cx`"));
+    fn rejects_a_missing_or_misplaced_context_parameter() {
+        for source in [
+            "async fn home() -> Result { todo!() }",
+            "async fn home(context: &Cx) -> Result { todo!() }",
+            "async fn search(body: Form<Search>, cx: &Cx) -> Result { todo!() }",
+        ] {
+            assert!(parse_err(source).contains("cx: &Cx"), "{source}");
+        }
     }
 
     #[test]
     fn rejects_multiple_request_parameters() {
-        let err = parse_err("async fn home(a: Form<A>, b: Form<B>) -> Result { todo!() }");
+        let err = parse_err("async fn home(cx: &Cx, a: Form<A>, b: Form<B>) -> Result { todo!() }");
         assert!(err.contains("more than one request body parameter"));
     }
 }

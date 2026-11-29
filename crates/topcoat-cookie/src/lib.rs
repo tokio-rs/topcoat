@@ -1,12 +1,11 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod jar;
-mod macros;
+#[cfg(feature = "router")]
+mod layer;
 mod map;
 mod prefix;
 mod private;
-#[cfg(feature = "router")]
-mod router;
 mod signed;
 mod store;
 
@@ -17,15 +16,15 @@ use std::sync::{
 
 pub use cookie::{Cookie, Expiration, Key, SameSite, time};
 pub use jar::*;
+#[cfg(feature = "router")]
+pub use layer::*;
 pub use map::*;
 use prefix::Conform;
 pub use prefix::*;
 pub use private::*;
-#[cfg(feature = "router")]
-pub use router::*;
 pub use signed::*;
 pub use store::*;
-use topcoat_core::context::{Cx, app_context, request_context};
+use topcoat_core::context::{Cx, context, try_context};
 
 /// A request-scoped cookie jar.
 ///
@@ -302,34 +301,82 @@ impl CookieJarCell {
 /// # Panics
 ///
 /// Panics if the cookie router layer has not been installed for this request.
+/// Use [`try_cookies`] to handle that case.
 #[must_use]
 #[track_caller]
 pub fn cookies(cx: &Cx) -> &CookieJar {
-    request_context::<CookieJarCell>(cx).get_or_init(cx)
+    match try_cookies(cx) {
+        Some(jar) => jar,
+        None => panic!(
+            "attempted to access cookies, but the cookie layer is not installed; \
+             install it on the router builder with `.layer(CookieLayer::new())`"
+        ),
+    }
 }
 
-/// Returns the root jar wrapped in a [`SignedJar`], using the [`Key`]
-/// registered as app context.
+/// Returns the request's root [`CookieJar`], or `None` if the cookie router
+/// layer has not been installed for this request.
+///
+/// See [`cookies`] for how the jar is built.
+#[must_use]
+pub fn try_cookies(cx: &Cx) -> Option<&CookieJar> {
+    Some(try_context::<CookieJarCell>(cx)?.get_or_init(cx))
+}
+
+/// Wraps the root cookie jar in a [`SignedJar`] with the context's [`Key`].
 ///
 /// # Panics
 ///
-/// Panics if no [`Key`] was registered as app context.
+/// Panics if the cookie router layer has not been installed or the context
+/// has no [`Key`]. Use [`try_signed_cookies`] to handle those cases.
 #[must_use]
 #[track_caller]
 pub fn signed_cookies(cx: &Cx) -> SignedJar<'_, &CookieJar> {
-    cookies(cx).signed(app_context::<Key>(cx))
+    cookies(cx).signed(key(cx))
 }
 
-/// Returns the root jar wrapped in a [`PrivateJar`], using the [`Key`]
-/// registered as app context.
+/// Wraps the root cookie jar in a [`SignedJar`] with the context's [`Key`],
+/// or returns `None` if the cookie router layer has not been installed or the
+/// context has no [`Key`].
+#[must_use]
+pub fn try_signed_cookies(cx: &Cx) -> Option<SignedJar<'_, &CookieJar>> {
+    Some(try_cookies(cx)?.signed(try_context::<Key>(cx)?))
+}
+
+/// Wraps the root cookie jar in a [`PrivateJar`] with the context's [`Key`].
 ///
 /// # Panics
 ///
-/// Panics if no [`Key`] was registered as app context.
+/// Panics if the cookie router layer has not been installed or the context
+/// has no [`Key`]. Use [`try_private_cookies`] to handle those cases.
 #[must_use]
 #[track_caller]
 pub fn private_cookies(cx: &Cx) -> PrivateJar<'_, &CookieJar> {
-    cookies(cx).private(app_context::<Key>(cx))
+    cookies(cx).private(key(cx))
+}
+
+/// Wraps the root cookie jar in a [`PrivateJar`] with the context's [`Key`],
+/// or returns `None` if the cookie router layer has not been installed or the
+/// context has no [`Key`].
+#[must_use]
+pub fn try_private_cookies(cx: &Cx) -> Option<PrivateJar<'_, &CookieJar>> {
+    Some(try_cookies(cx)?.private(try_context::<Key>(cx)?))
+}
+
+/// Borrows the context's [`Key`] for signed and private cookies.
+///
+/// # Panics
+///
+/// Panics if the context has no [`Key`].
+#[track_caller]
+fn key(cx: &Cx) -> &Key {
+    match try_context::<Key>(cx) {
+        Some(key) => key,
+        None => panic!(
+            "attempted to use signed or private cookies, but no `Key` was registered; \
+             register one on the router builder with `.with(key)`"
+        ),
+    }
 }
 
 /// Appends the request's pending cookie changes to `headers` as `Set-Cookie`
@@ -343,7 +390,7 @@ pub fn private_cookies(cx: &Cx) -> PrivateJar<'_, &CookieJar> {
 /// framework's hands, so a write would go nowhere and panics instead.
 #[doc(hidden)]
 pub fn write_cookies(cx: &Cx, headers: &mut http::HeaderMap) {
-    let cell = request_context::<CookieJarCell>(cx);
+    let cell = context::<CookieJarCell>(cx);
     if let Some(jar) = cell.get() {
         for value in jar.delta_headers() {
             headers.append(http::header::SET_COOKIE, value);
@@ -355,13 +402,11 @@ pub fn write_cookies(cx: &Cx, headers: &mut http::HeaderMap) {
 #[cfg(test)]
 mod tests {
     use http::{HeaderMap, Request, header};
-    use topcoat_core::context::CxTestBuilder;
 
     use super::*;
 
-    /// Builds a `Cx` whose request carries the given `Cookie` header values (one
-    /// per entry, so multi-header parsing can be exercised). No `Parts` are
-    /// registered when `cookie_headers` is empty *and* `with_parts` is false.
+    /// Builds a `Cx` whose request carries the given `Cookie` header values,
+    /// one header per entry, so multi-header parsing can be exercised.
     fn cx_with(cookie_headers: &[&str]) -> Cx {
         let mut builder = Request::builder();
         for value in cookie_headers {
@@ -369,26 +414,37 @@ mod tests {
         }
         let (parts, ()) = builder.body(()).unwrap().into_parts();
 
-        CxTestBuilder::new()
-            .request_context(parts)
-            .request_context(CookieJarCell::new())
-            .build()
+        Cx::new().with_many((parts, CookieJarCell::new()))
     }
 
-    /// Like [`cx_with`], but also registers `key` as app context so the
-    /// `signed_cookies`/`private_cookies` helpers can find it.
+    /// Builds the context used by [`cx_with`] and adds the key read by
+    /// `signed_cookies` and `private_cookies`.
     fn cx_with_key(cookie_headers: &[&str], key: Key) -> Cx {
-        let mut builder = Request::builder();
-        for value in cookie_headers {
-            builder = builder.header(header::COOKIE, *value);
-        }
-        let (parts, ()) = builder.body(()).unwrap().into_parts();
+        cx_with(cookie_headers).with(key)
+    }
 
-        CxTestBuilder::new()
-            .app_context(key)
-            .request_context(parts)
-            .request_context(CookieJarCell::new())
-            .build()
+    #[test]
+    fn try_accessors_return_none_without_the_cookie_layer() {
+        let cx = Cx::new().with(Key::generate());
+
+        assert!(try_cookies(&cx).is_none());
+        assert!(try_signed_cookies(&cx).is_none());
+        assert!(try_private_cookies(&cx).is_none());
+    }
+
+    #[test]
+    fn try_keyed_accessors_return_none_without_a_key() {
+        let cx = cx_with(&["theme=dark"]);
+
+        assert!(try_cookies(&cx).is_some());
+        assert!(try_signed_cookies(&cx).is_none());
+        assert!(try_private_cookies(&cx).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "no `Key` was registered")]
+    fn signed_cookies_panic_without_a_key() {
+        let _ = signed_cookies(&cx_with(&[]));
     }
 
     /// The `Set-Cookie` header values the request would emit.
@@ -491,9 +547,7 @@ mod tests {
         // The jar is never accessed, so nothing should be written. Crucially,
         // we register no `Parts`: if `write_cookies` parsed the request anyway
         // it would panic looking them up, proving it short-circuits.
-        let cx = CxTestBuilder::new()
-            .request_context(CookieJarCell::new())
-            .build();
+        let cx = Cx::new().with(CookieJarCell::new());
         let mut headers = HeaderMap::new();
         write_cookies(&cx, &mut headers);
 
@@ -708,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_cookies_helper_uses_app_context_key() {
+    fn signed_cookies_helper_uses_context_key() {
         let key = Key::generate();
 
         let writer = cx_with_key(&[], key.clone());

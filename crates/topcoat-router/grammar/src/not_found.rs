@@ -4,7 +4,9 @@ use syn::{
     LitStr,
     parse::{Parse, ParseStream},
 };
-use topcoat_core_grammar::paths::{topcoat_error, topcoat_router, topcoat_router_macro};
+use topcoat_core_grammar::common::paths::{
+    topcoat_context, topcoat_error, topcoat_router, topcoat_router_macro,
+};
 
 /// The `not_found!` macro input: an optional URL path prefix.
 pub struct NotFound {
@@ -34,6 +36,13 @@ impl Parse for NotFound {
     }
 }
 
+#[cfg(feature = "pretty")]
+impl topcoat_core_grammar::common::pretty::PrettyPrint for NotFound {
+    fn pretty_print(&self, printer: &mut topcoat_core_grammar::common::pretty::Printer<'_>) {
+        self.path.pretty_print(printer);
+    }
+}
+
 impl ToTokens for NotFound {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let result = quote! { #topcoat_error::Result<()> };
@@ -42,7 +51,7 @@ impl ToTokens for NotFound {
                 /// The catch-all page declared by `not_found!`, resolving
                 /// every request it serves to a not-found error.
                 #[#topcoat_router_macro::page(#attr)]
-                pub async fn not_found() -> #result {
+                pub async fn not_found(cx: &#topcoat_context::Cx) -> #result {
                     ::core::result::Result::Err(#topcoat_router::error::not_found().into())
                 }
             }
@@ -56,7 +65,7 @@ impl ToTokens for NotFound {
                 /// Serves every unmatched URL under this module as a
                 /// not-found error.
                 pub mod not_found {
-                    #topcoat_router_macro::segment!(kind = CatchAll, rename = "rest");
+                    #topcoat_router_macro::segment!(kind: CatchAll, rename: "rest");
 
                     #page
                 }

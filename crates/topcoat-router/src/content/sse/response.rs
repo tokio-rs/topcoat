@@ -39,6 +39,7 @@ use crate::{
 /// use futures_core::Stream;
 /// use topcoat::{
 ///     Result,
+///     context::Cx,
 ///     router::{
 ///         content::sse::{Event, KeepAlive, Sse},
 ///         route,
@@ -46,7 +47,7 @@ use crate::{
 /// };
 ///
 /// #[route(GET)]
-/// async fn events() -> Result<Sse<impl Stream<Item = Result<Event>> + use<>>> {
+/// async fn events(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<Event>> + use<>>> {
 ///     let events = futures_util::stream::iter(
 ///         ["one", "two", "three"].map(|name| Ok(Event::new().data(name))),
 ///     );
@@ -54,16 +55,16 @@ use crate::{
 /// }
 /// ```
 ///
-/// The `use<>` bound keeps the stream from borrowing the request context,
-/// which a route's response must not do. A stream that needs the context
-/// clones the [`Cx`] and moves the owned handle in:
+/// The response must not borrow the handler's context. The `use<>` bound
+/// prevents the stream from capturing that borrow. If the stream needs
+/// context values, move a clone of [`Cx`] into it:
 ///
 /// ```rust
 /// // src/app/greetings.rs
 /// use futures_core::Stream;
 /// use topcoat::{
 ///     Result,
-///     context::{Cx, request_context},
+///     context::{Cx, context},
 ///     router::{
 ///         content::sse::{Event, Sse},
 ///         route,
@@ -78,7 +79,7 @@ use crate::{
 /// async fn greetings(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<Event>> + use<>>> {
 ///     let cx = cx.clone();
 ///     let events = futures_util::stream::once(async move {
-///         let customer: &Customer = request_context(&cx);
+///         let customer: &Customer = context(&cx);
 ///         Ok(Event::new().data(customer.name.as_str()))
 ///     });
 ///     Ok(Sse::new(events))
@@ -199,7 +200,7 @@ mod tests {
             Ok::<_, Error>(Event::new().data("one")),
             Ok(Event::new().data("two")),
         ]);
-        let response = Sse::new(events).into_response(&Cx::default()).unwrap();
+        let response = Sse::new(events).into_response(&Cx::new()).unwrap();
 
         assert_eq!(
             response.headers().get(CONTENT_TYPE).unwrap(),
@@ -217,7 +218,7 @@ mod tests {
             Ok(Event::new().data("one")),
             Err(Error::from(std::io::Error::other("source failed"))),
         ]);
-        let response = Sse::new(events).into_response(&Cx::default()).unwrap();
+        let response = Sse::new(events).into_response(&Cx::new()).unwrap();
 
         let mut frames = response.into_body().into_data_stream();
         let frame = frames.next().await.unwrap().unwrap();
@@ -235,7 +236,7 @@ mod tests {
                     .interval(Duration::from_secs(10))
                     .text("ping"),
             )
-            .into_response(&Cx::default())
+            .into_response(&Cx::new())
             .unwrap();
 
         let started = Instant::now();
@@ -256,7 +257,7 @@ mod tests {
         .chain(stream::pending());
         let response = Sse::new(events)
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
-            .into_response(&Cx::default())
+            .into_response(&Cx::new())
             .unwrap();
 
         let started = Instant::now();

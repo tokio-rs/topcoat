@@ -10,6 +10,7 @@ This example serves a sitemap at `/sitemap.xml`. The relative path `./sitemap.xm
 // src/app.rs
 use topcoat::{
     Result,
+    context::Cx,
     router::{
         content::sitemap::{ChangeFrequency, Sitemap, SitemapUrl},
         route,
@@ -17,7 +18,7 @@ use topcoat::{
 };
 
 #[route(GET "./sitemap.xml")]
-async fn sitemap() -> Result<Sitemap> {
+async fn sitemap(cx: &Cx) -> Result<Sitemap> {
     let posts = ["first-post", "second-post"];
     Ok(Sitemap::new()
         .url("/")
@@ -26,12 +27,15 @@ async fn sitemap() -> Result<Sitemap> {
 }
 ```
 
-The sitemap format requires absolute URLs, so register the base URL the application is publicly reachable at on the router. An entry given as a root-relative path is resolved against it when the response is rendered; an entry that is already an absolute `http` or `https` URL is used as is. Rendering a relative entry without a registered base URL panics.
+The sitemap format requires absolute URLs, so add the [`BaseUrl`](topcoat_core::base_url::BaseUrl) the application is publicly reachable at to the router's context. An entry given as a root-relative path is resolved against it when the response is rendered; an entry that is already an absolute `http` or `https` URL is used as is. Rendering a relative entry without a registered base URL panics.
 
 ```rust,no_run
-use topcoat::router::module_router;
+use topcoat::{context::BaseUrl, router::module_router};
 
-let router = module_router!().base_url("https://example.com").build();
+let router = module_router!()
+    .with(BaseUrl::new("https://example.com")?)
+    .build();
+# Ok::<(), topcoat::context::BaseUrlError>(())
 ```
 
 # Entry fields

@@ -4,7 +4,7 @@ A handler's parameters describe the request body it accepts. Its return type des
 
 # Reading a request body
 
-A page or route can accept one body parameter that implements [`FromRequest`](crate::request::FromRequest). For example, [`Json`] deserializes a JSON body into your type. Add `cx: &Cx` when the handler also needs request context.
+A handler must take `cx: &Cx` as its first parameter, even when unused. An optional second parameter implements [`FromRequest`](crate::request::FromRequest). For example, [`Json`] deserializes a JSON body into your type.
 
 ```rust
 // src/app/api/users.rs
@@ -22,19 +22,21 @@ async fn create_user(cx: &Cx, Json(input): Json<CreateUser>) -> Result<String> {
 }
 ```
 
-The context and body parameters are optional and may appear in either order. There can be only one body parameter because the body can be consumed only once. Built-in extractors reject malformed input with `400 Bad Request`. Wrap an extractor in [`Option`] to accept an absent body. Pages read bodies the same way and return a view.
+There can be only one body parameter because the body can be consumed only once. Built-in extractors reject malformed input with `400 Bad Request`. Wrap an extractor in [`Option`] to accept an absent body. Pages read bodies the same way and return a view.
 
 # The body limit
 
-Extractors that buffer the body reject requests above the body limit with `413 Content Too Large`. The default is 2 MiB. Register a [`BodyLimit`](crate::BodyLimit) layer to change it for the application or a path:
+Extractors that buffer the body reject requests above the body limit with `413 Content Too Large`. The default is 2 MiB. The limit is read from the request context. Pass a [`BodyLimit`](crate::BodyLimit) to [`RouterBuilder::with`](crate::RouterBuilder::with) to change it for the whole application, or to `with(...)` on a route, page, layout, or layer to change it for that part of the application.
 
-```rust,no_run
-use topcoat::router::{BodyLimit, module_router};
+```rust
+# use topcoat::{Result, context::Cx, router::{BodyLimit, Router, request::Bytes, route}};
+// Allow up to 32 MiB for this route, keep the 2 MiB default elsewhere.
+#[route(POST "/upload", with(BodyLimit::max(32 * 1024 * 1024)))]
+async fn upload(cx: &Cx, bytes: Bytes) -> Result<()> {
+    Ok(())
+}
 
-let router = module_router!()
-    // Allow up to 32 MiB under /upload, keep the 2 MiB default elsewhere.
-    .layer(BodyLimit::max(32 * 1024 * 1024).at("/upload"))
-    .build();
+let router = Router::builder().route(upload).build();
 ```
 
 Taking [`Body`](crate::Body) directly is not limited, because the handler streams the body instead of buffering it.
@@ -52,11 +54,12 @@ A tuple builds a response from several parts. The last element is the body, a le
 # #[derive(serde::Serialize)] struct User { name: String }
 use topcoat::{
     Result,
+    context::Cx,
     router::{StatusCode, content::Json, route},
 };
 
 #[route(POST)]
-async fn create_user() -> Result<(StatusCode, Json<User>)> {
+async fn create_user(cx: &Cx) -> Result<(StatusCode, Json<User>)> {
     let user = User {
         name: "Ada".to_string(),
     };

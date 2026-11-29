@@ -27,13 +27,15 @@ impl Default for CxId {
     }
 }
 
-/// The identity of one request context binding.
+/// An ID for a value registered in a context map.
 ///
-/// A fresh `BindingId` is issued whenever a value is registered on a request
-/// context, so equal ids always refer to the same value.
+/// Each insertion into a [`ContextMap`](crate::context::ContextMap) gets
+/// a new ID. Matching IDs therefore refer to the same registered value,
+/// together with the values it shadows. Layers of values shared across
+/// requests get IDs from the same counter.
 ///
-/// Ids start at one so that `Option<BindingId>`, the shape a recorded read
-/// stores, is the size of a bare id.
+/// IDs start at one. This lets `Option<BindingId>` use the same amount of
+/// space as `BindingId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BindingId(NonZeroU64);
 

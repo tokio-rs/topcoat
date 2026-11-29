@@ -33,6 +33,7 @@ use crate::{
 /// use serde::{Deserialize, Serialize};
 /// use topcoat::{
 ///     Result,
+///     context::Cx,
 ///     router::{content::Json, route},
 /// };
 ///
@@ -48,7 +49,7 @@ use crate::{
 /// }
 ///
 /// #[route(POST)]
-/// async fn create_user(Json(input): Json<CreateUser>) -> Result<Json<User>> {
+/// async fn create_user(cx: &Cx, Json(input): Json<CreateUser>) -> Result<Json<User>> {
 ///     Ok(Json(User {
 ///         id: 1,
 ///         name: input.name,
@@ -189,7 +190,7 @@ fn json_deserialization_error(error: serde_path_to_error::Error<serde_json::Erro
 mod tests {
     use http::{Request, header::CONTENT_TYPE};
     use serde_json::{Value, json};
-    use topcoat_core::context::{Cx, CxTestBuilder};
+    use topcoat_core::context::Cx;
 
     use super::*;
     use crate::{
@@ -210,7 +211,7 @@ mod tests {
 
         let (parts, ()) = builder.body(()).expect("request should build").into_parts();
 
-        CxTestBuilder::new().request_context(parts).build()
+        Cx::new().with(parts)
     }
 
     #[tokio::test]
@@ -310,7 +311,7 @@ mod tests {
     #[tokio::test]
     async fn into_response_serializes_json_with_content_type() {
         let response = Json(json!({ "a": 1 }))
-            .into_response(&Cx::default())
+            .into_response(&Cx::new())
             .expect("serialization succeeds");
 
         assert_eq!(

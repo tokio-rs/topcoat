@@ -1,14 +1,14 @@
-use std::{borrow::Cow, sync::Arc};
+use std::{any::Any, borrow::Cow};
 
-use topcoat_core::context::Cx;
+use topcoat_core::context::{ContextMap, Cx};
 use topcoat_view::{
     BoxView, Child,
     internal::{MoveView, ScopeView},
 };
 
 use crate::{
-    Body, IntoPath, Methods, OwnedMethods, Path, Route, RouteFuture, RouteId,
-    response::AsyncIntoResponse, route,
+    Body, Handler, IntoPath, Methods, OwnedMethods, Path, RouteFuture, RouteId,
+    response::AsyncIntoResponse, route, try_matched,
 };
 
 /// A page handler that renders a [`View`](topcoat_view::View) for a specific
@@ -28,6 +28,13 @@ pub trait Page: Send + Sync + 'static {
 
     /// The URL path this page handles.
     fn path(&self) -> &Path;
+
+    /// The values attached to this page, such as metadata that describes it.
+    ///
+    /// Defaults to an empty map.
+    fn context(&self) -> ContextMap {
+        ContextMap::new()
+    }
 
     /// Renders the page to a [`View`](topcoat_view::View) under the request
     /// context `cx`.
@@ -60,6 +67,10 @@ impl<P: Page + ?Sized> Page for &'static P {
         (**self).path()
     }
 
+    fn context(&self) -> ContextMap {
+        (**self).context()
+    }
+
     fn render<'a>(&'a self, cx: &'a Cx, body: Body) -> BoxView<'a> {
         (**self).render(cx, body)
     }
@@ -85,6 +96,8 @@ pub struct PageFn {
     path: Cow<'static, Path>,
     /// The render function that produces the page [`View`](topcoat_view::View).
     render: PageRenderFn,
+    /// The values attached to this page.
+    context: ContextMap,
 }
 
 impl PageFn {
@@ -108,7 +121,21 @@ impl PageFn {
             methods: methods.into(),
             path: path.into_path(),
             render,
+            context: ContextMap::new(),
         }
+    }
+
+    /// Adds `value` to the context of this page.
+    ///
+    /// The value shadows an earlier value of the same type. Read it during
+    /// a request with [`context`](topcoat_core::context::context).
+    #[must_use]
+    pub fn with<T>(mut self, value: T) -> Self
+    where
+        T: Any + Send + Sync,
+    {
+        self.context.insert(value);
+        self
     }
 }
 
@@ -123,6 +150,10 @@ impl Page for PageFn {
 
     fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn context(&self) -> ContextMap {
+        self.context.clone()
     }
 
     fn render<'a>(&'a self, cx: &'a Cx, body: Body) -> BoxView<'a> {
@@ -147,6 +178,14 @@ pub trait Layout: Send + Sync + 'static {
     /// The path prefix this layout applies to.
     fn path(&self) -> &Path;
 
+    /// The values attached to this layout, such as defaults for the pages it
+    /// wraps.
+    ///
+    /// Defaults to an empty map.
+    fn context(&self) -> ContextMap {
+        ContextMap::new()
+    }
+
     /// Renders the layout, embedding the given child content [`Slot`], to a
     /// [`View`](topcoat_view::View) under the request context `cx`.
     fn render<'a>(&'a self, cx: &'a Cx, slot: Slot<'a>) -> BoxView<'a>;
@@ -155,6 +194,10 @@ pub trait Layout: Send + Sync + 'static {
 impl<L: Layout + ?Sized> Layout for &'static L {
     fn path(&self) -> &Path {
         (**self).path()
+    }
+
+    fn context(&self) -> ContextMap {
+        (**self).context()
     }
 
     fn render<'a>(&'a self, cx: &'a Cx, slot: Slot<'a>) -> BoxView<'a> {
@@ -179,6 +222,8 @@ pub struct LayoutFn {
     path: Cow<'static, Path>,
     /// The render function that wraps the child content [`Slot`].
     render: LayoutRenderFn,
+    /// The values attached to this layout.
+    context: ContextMap,
 }
 
 impl LayoutFn {
@@ -192,7 +237,21 @@ impl LayoutFn {
         Self {
             path: path.into_path(),
             render,
+            context: ContextMap::new(),
         }
+    }
+
+    /// Adds `value` to the context of this layout.
+    ///
+    /// The value shadows an earlier value of the same type. Read it during
+    /// a request with [`context`](topcoat_core::context::context).
+    #[must_use]
+    pub fn with<T>(mut self, value: T) -> Self
+    where
+        T: Any + Send + Sync,
+    {
+        self.context.insert(value);
+        self
     }
 }
 
@@ -201,75 +260,126 @@ impl Layout for LayoutFn {
         &self.path
     }
 
+    fn context(&self) -> ContextMap {
+        self.context.clone()
+    }
+
     fn render<'a>(&'a self, cx: &'a Cx, slot: Slot<'a>) -> BoxView<'a> {
         (self.render)(cx, slot)
     }
 }
 
-/// A [`Page`] paired with the [`Layout`]s that wrap it.
-pub struct PageWithLayouts {
-    inner: Arc<PageWithLayoutsInner>,
+/// Selects the layouts in `layouts` wrapping a page at `path`: those whose
+/// path is a prefix of `path`, ordered least- to most-specific so the
+/// outermost layout comes first. Among layouts that share a path, the earlier
+/// one in `layouts` is outside the later one.
+///
+/// Returns the positions of the selected layouts in `layouts`.
+pub(crate) fn layouts_for_path(layouts: &[&dyn Layout], path: &Path) -> Vec<usize> {
+    let mut matching: Vec<usize> = (0..layouts.len())
+        .filter(|&layout| path.starts_with(layouts[layout].path()))
+        .collect();
+    matching.sort_by_key(|&layout| layouts[layout].path().len());
+    matching
 }
 
-/// The pair behind one shared handle, so the response can own it past the
-/// handler.
-struct PageWithLayoutsInner {
-    page: Box<dyn Page>,
-    /// The matching layouts, ordered by ascending path length (outermost first).
-    layouts: Vec<Arc<dyn Layout>>,
+/// Composes `page` with `layouts`: the page is the innermost slot, each layout
+/// wraps the slot beneath it, and the outermost layout is the view.
+///
+/// `layouts` must be ordered from least- to most-specific, outermost first.
+fn render<'a>(
+    page: &'a dyn Page,
+    layouts: &'a [&'a dyn Layout],
+    cx: &'a Cx,
+    body: Body,
+) -> BoxView<'a> {
+    let mut view = page.render(cx, body);
+    for &layout in layouts.iter().rev() {
+        view = layout.render(cx, Slot::new(view));
+    }
+    view
 }
 
-impl PageWithLayoutsInner {
-    /// Composes the page with its layouts: the page is the innermost slot,
-    /// each layout wraps the slot beneath it, and the outermost layout is
-    /// the view.
-    fn render<'a>(&'a self, cx: &'a Cx, body: Body) -> BoxView<'a> {
-        let mut view = self.page.render(cx, body);
-        for layout in self.layouts.iter().rev() {
-            view = layout.render(cx, Slot::new(view));
-        }
-        view
-    }
+/// Responds to a request that matched a page by rendering the page inside
+/// its layouts.
+///
+/// # Panics
+///
+/// The response panics while rendering if the request of `cx` did not match
+/// a page.
+pub(crate) fn respond_with_page(cx: &Cx, body: Body) -> RouteFuture<'_> {
+    // The response body outlives the handler, so the view owns a copy of the
+    // request context and reads its page from it. It drives itself in place
+    // as the outermost view of the build.
+    let owned = cx.clone();
+    Box::pin(async move {
+        let view = MoveView::new(async move {
+            let handler = try_matched(&owned)
+                .and_then(|matched| matched.route)
+                .map(|route| route.handler);
+            let Some(Handler::Page { page, layouts }) = handler else {
+                panic!("the request did not match a page");
+            };
+            let view = render(page, layouts, &owned, body);
+            MoveView::drive(ScopeView::new(view)).await
+        });
+        view.async_into_response(cx).await
+    })
 }
 
-impl PageWithLayouts {
-    /// Pairs `page` with the `layouts` that wrap it.
-    ///
-    /// `layouts` must be ordered from least- to most-specific (ascending path
-    /// length); they are applied from the innermost (most specific) outward.
-    #[must_use]
-    pub fn new(page: Box<dyn Page>, layouts: Vec<Arc<dyn Layout>>) -> Self {
-        Self {
-            inner: Arc::new(PageWithLayoutsInner { page, layouts }),
-        }
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Route for PageWithLayouts {
-    fn id(&self) -> RouteId {
-        self.inner.page.id()
+    /// A layout whose path is all a test cares about; it never renders in
+    /// the selection tests.
+    fn layout_at(path: &'static str) -> LayoutFn {
+        LayoutFn::new(path, unreachable_layout)
     }
 
-    fn methods(&self) -> Methods<'_> {
-        self.inner.page.methods()
+    /// Returns the positions in `layouts` that `layouts_for_path` selects
+    /// for a page at `path`, in order.
+    fn select(layouts: &[LayoutFn], path: &'static str) -> Vec<usize> {
+        let layouts: Vec<&dyn Layout> =
+            layouts.iter().map(|layout| layout as &dyn Layout).collect();
+        layouts_for_path(&layouts, Path::new(path))
     }
 
-    fn path(&self) -> &Path {
-        self.inner.page.path()
+    fn unreachable_layout<'a>(_cx: &'a Cx, _slot: Slot<'a>) -> BoxView<'a> {
+        unreachable!("selection tests never render layouts")
     }
 
-    fn handle<'cx>(&'cx self, cx: &'cx Cx, body: Body) -> RouteFuture<'cx> {
-        // The response body outlives the handler, so the view owns the pair
-        // and a copy of the request context, and drives itself in place as
-        // the outermost view of the build.
-        let inner = Arc::clone(&self.inner);
-        let owned = cx.clone();
-        Box::pin(async move {
-            let view = MoveView::new(async move {
-                let view = inner.render(&owned, body);
-                MoveView::drive(ScopeView::new(view)).await
-            });
-            view.async_into_response(cx).await
-        })
+    /// Asserts that `layouts_for_path` selects the layouts at the `expected`
+    /// paths, in order.
+    fn assert_selects(layouts: &[LayoutFn], path: &'static str, expected: &[&'static str]) {
+        let paths: Vec<&Path> = select(layouts, path)
+            .into_iter()
+            .map(|layout| layouts[layout].path())
+            .collect();
+        let expected: Vec<&Path> = expected.iter().copied().map(Path::new).collect();
+        assert_eq!(paths, expected);
+    }
+
+    // -- layouts_for_path --
+
+    #[test]
+    fn for_path_orders_prefix_layouts_least_to_most_specific() {
+        let layouts = [layout_at("/settings"), layout_at("/"), layout_at("/posts")];
+        // The page at /settings/profile is wrapped by the root and /settings
+        // layouts, in that order, regardless of registration order; the
+        // /posts layout does not prefix it.
+        assert_selects(&layouts, "/settings/profile", &["/", "/settings"]);
+    }
+
+    #[test]
+    fn for_path_keeps_the_earlier_of_a_shared_path_outside() {
+        let layouts = [layout_at("/admin"), layout_at("/admin")];
+        assert_eq!(select(&layouts, "/admin/users"), [0, 1]);
+    }
+
+    #[test]
+    fn for_path_rejects_partial_segments() {
+        let layouts = [layout_at("/admin")];
+        assert_eq!(select(&layouts, "/administrator"), [] as [usize; 0]);
     }
 }

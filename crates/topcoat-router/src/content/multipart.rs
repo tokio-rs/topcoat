@@ -30,9 +30,9 @@ use crate::{
 /// Wrap it in [`Option`] to make the body optional: the extractor yields
 /// [`None`] when the request carries no `multipart/form-data` body.
 ///
-/// The stream reads at most the request's body limit across all fields;
-/// register a [`BodyLimit`](crate::BodyLimit) layer to raise it for an
-/// upload route.
+/// The stream reads at most the request's body limit across all fields. Pass
+/// a [`BodyLimit`](crate::BodyLimit) to an upload route's `with(...)` to
+/// raise it.
 ///
 /// # Examples
 ///
@@ -40,11 +40,12 @@ use crate::{
 /// // src/app/api/upload.rs
 /// use topcoat::{
 ///     Result,
+///     context::Cx,
 ///     router::{content::multipart::Multipart, route},
 /// };
 ///
 /// #[route(POST)]
-/// async fn upload(mut multipart: Multipart) -> Result<&'static str> {
+/// async fn upload(cx: &Cx, mut multipart: Multipart) -> Result<&'static str> {
 ///     while let Some(field) = multipart.next_field().await? {
 ///         let name = field.name().map(str::to_owned);
 ///         let data = field.bytes().await?;
@@ -245,7 +246,7 @@ fn is_client_error(error: &multer::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use http::{Request, header::CONTENT_TYPE};
-    use topcoat_core::context::{Cx, CxTestBuilder};
+    use topcoat_core::context::Cx;
 
     use super::*;
     use crate::{
@@ -273,7 +274,7 @@ mod tests {
 
         let (parts, ()) = builder.body(()).expect("request should build").into_parts();
 
-        CxTestBuilder::new().request_context(parts).build()
+        Cx::new().with(parts)
     }
 
     /// A two-field multipart body: a plain text `greeting` field and an

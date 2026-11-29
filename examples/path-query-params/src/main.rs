@@ -3,6 +3,7 @@ mod posts;
 
 use topcoat::{
     Result,
+    context::Cx,
     router::{Slot, href, layout, module_router, page, query_params},
     view::{View, view},
 };
@@ -15,7 +16,7 @@ async fn main() {
 // --- Layout -----------------------------------------------------------------
 
 #[layout]
-async fn root_layout(slot: Slot<'_>) -> Result<impl View> {
+async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html>
@@ -28,7 +29,7 @@ async fn root_layout(slot: Slot<'_>) -> Result<impl View> {
 // --- Home -------------------------------------------------------------------
 
 #[page]
-async fn home() -> Result<impl View> {
+async fn home(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <h1>"Path and query params"</h1>
         <ul>
@@ -44,12 +45,7 @@ async fn home() -> Result<impl View> {
                 </a>
             </li>
             <li>
-                <a
-                    href=(href!(
-                        crate::posts::post_id::post,
-                        crate::posts::post_id::PostId(42),
-                    ))
-                >
+                <a href=(href!(crate::posts::post_id::post, crate::posts::post_id: 42))>
                     "path param: /posts/42"
                 </a>
             </li>
@@ -57,7 +53,7 @@ async fn home() -> Result<impl View> {
                 <a
                     href=(href!(
                         crate::docs::doc_path::document,
-                        crate::docs::doc_path::DocPath(["guides", "getting-started"]),
+                        crate::docs::doc_path: ["guides", "getting-started"],
                     ))
                 >
                     "catch-all param: /docs/guides/getting-started"

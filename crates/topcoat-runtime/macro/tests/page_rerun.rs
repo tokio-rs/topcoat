@@ -7,13 +7,13 @@ use std::sync::{Arc, Mutex};
 
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
     router::{
         Body, Layer, LayerFuture, Next, Path, Router, RouterBuilder, Slot, layout, page,
         request::{headers, method, original_method, original_uri, uri},
         route, to_bytes,
     },
-    runtime::{RUNTIME_HEADER, RouterBuilderRuntimeExt, signal},
+    runtime::{RUNTIME_HEADER, RuntimeLayer, signal},
     view::{View, view},
 };
 
@@ -69,7 +69,7 @@ async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
 
 /// Handles ordinary form submissions at the same URL as the search page.
 #[route(POST "/search")]
-async fn submit() -> Result<&'static str> {
+async fn submit(cx: &Cx) -> Result<&'static str> {
     Ok("submitted")
 }
 
@@ -86,7 +86,7 @@ impl Layer for Recorder {
 
     fn handle<'a>(&'a self, cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
         Box::pin(async move {
-            app_context::<Arc<Seen>>(cx)
+            context::<Arc<Seen>>(cx)
                 .lock()
                 .unwrap()
                 .push(method(cx).to_string());
@@ -104,7 +104,7 @@ fn builder() -> RouterBuilder {
 }
 
 fn router() -> Router {
-    builder().runtime().build()
+    builder().layer(RuntimeLayer::new()).build()
 }
 
 /// Sends a request through the router, returning the status and body.
@@ -276,8 +276,8 @@ async fn application_layers_registered_before_the_runtime_see_only_the_rewritten
     let seen = Arc::new(Seen::default());
     let router = builder()
         .layer(Recorder)
-        .app_context(Arc::clone(&seen))
-        .runtime()
+        .with(Arc::clone(&seen))
+        .layer(RuntimeLayer::new())
         .build();
 
     let (status, _) = rerun(&router, "/search", "{}").await;

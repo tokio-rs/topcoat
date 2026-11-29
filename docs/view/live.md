@@ -3,9 +3,9 @@ The [`live!`] and [`emit!`] macros stream updates to part of a page. Use them to
 [`live!`] marks a region of the page whose content can still change while the response streams. Its body is ordinary async Rust. Inside the body, [`emit!`] renders markup into the region, and every emission replaces the previous one in the browser.
 
 ```rust
-# use topcoat::{Result, view::*};
+# use topcoat::{Result, context::Cx, view::*};
 # #[component]
-# async fn example() -> Result<impl View> {
+# async fn example(cx: &Cx) -> Result<impl View> {
 Ok(view! {
     <h1>"Quote of the day"</h1>
     (live! {
@@ -29,9 +29,9 @@ Use [`suspense`] to show a fallback while content loads, or [`error_boundary`] t
 [`emit!`] accepts the same syntax as [`view!`]. The surrounding body is ordinary async Rust. Emit repeatedly to show the progress of a task:
 
 ```rust
-# use topcoat::{Result, view::*};
+# use topcoat::{Result, context::Cx, view::*};
 # #[component]
-# async fn example() -> Result<impl View> {
+# async fn example(cx: &Cx) -> Result<impl View> {
 Ok(view! {
     <h1>"Progress"</h1>
     (live! {
@@ -55,9 +55,9 @@ A live region must emit at least once. Its body returns [`Result<EmitToken>`][`R
 If the body cannot end with an emission, return the token explicitly:
 
 ```rust
-# use topcoat::{Result, view::*};
+# use topcoat::{Result, context::Cx, view::*};
 # #[component]
-# async fn example() -> Result<impl View> {
+# async fn example(cx: &Cx) -> Result<impl View> {
 Ok(view! {
     (live! {
         while let Some(price) = next_price().await {
@@ -75,16 +75,16 @@ Returning `Ok(EmitToken)` satisfies the return type but does not emit content. T
 
 # Long-lived Connections
 
-Call [`connected(cx)`] to keep a live region updating after the HTTP response finishes. During HTTP rendering, it returns `false` and asks the browser to connect the enclosing page or shard. Once the response finishes, the browser opens a WebSocket and renders that page or shard again, with `connected(cx)` returning `true`. Enable `.runtime()` on the router and include `topcoat::runtime::script()` in the document, as shown in the [runtime setup guide].
+Call [`connected(cx)`] to keep a live region updating after the HTTP response finishes. During HTTP rendering, it returns `false` and asks the browser to connect the enclosing page or shard. Once the response finishes, the browser opens a WebSocket and renders that page or shard again, with `connected(cx)` returning `true`. Add a [`RuntimeLayer`] to the router and include `topcoat::runtime::script()` in the document, as shown in the [runtime setup guide].
 
-One WebSocket carries the connected renders of a whole browser tab: one for each connected page or shard that is not inside another one. The server limits how many run at once on each WebSocket and refuses more with `429 Too Many Requests`. The limit is 64 by default; change it with `.max_runs_per_connection(n)` on the router.
+One WebSocket carries the connected renders of a whole browser tab: one for each connected page or shard that is not inside another one. The server limits how many run at once on each WebSocket and refuses more with `429 Too Many Requests`. The limit is 64 by default. Change it with [`RuntimeLayer::max_runs_per_connection`].
 
-The same live body runs from the top on both renders. Emit the current content during the HTTP render, then finish. During the connected render, emit fresh content and keep listening for changes. For example, a chat can subscribe to message notifications and reload the list each time one arrives:
+The live body starts from the beginning for each render. On the HTTP request, emit the current content and return. On the connected render, emit the latest content and then wait for updates. This chat example listens for message notifications and renders the list again after each one:
 
 ```rust
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
     router::page,
     runtime::connected,
     view::{View, emit, live, view},
@@ -100,7 +100,7 @@ async fn chat(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <h1>"Chat"</h1>
         (live! {
-            let chat = app_context::<Chat>(cx);
+            let chat = context::<Chat>(cx);
             let mut changed = chat.subscribe();
             loop {
                 let token = emit! {
@@ -120,9 +120,9 @@ async fn chat(cx: &Cx) -> Result<impl View> {
 }
 ```
 
-Here, `Chat` is application state registered on the router. It stores the messages and broadcasts a notification when a message is added. Subscribe before reading the list so a change between the read and the next wait is not missed. The subscription buffers notifications while the list renders. See the [chat example] for the full implementation.
+The router shares a `Chat` value with requests, and the live body reads it with `context::<Chat>(cx)`. `Chat` holds the messages and notifies subscribers when a message is added. Subscribe before reading the list so notifications are queued while it renders. This avoids missing a change between reading the list and waiting for the next notification. See the [chat example] for the full code.
 
-The HTTP render emits the list once and returns its emit token. The connected render emits a fresh list before waiting for notifications, catching changes that happened between the HTTP render and the connection. Each later emission replaces the list. Calling `connected(cx)` only requests a connection. It does not end the HTTP response or interrupt an await, so keep indefinite waits behind the connection check.
+On HTTP, the loop emits the list once and returns the token. When connected, it first emits the current list, including any messages added since the HTTP render. It then waits for notifications and replaces the list after each update. `connected(cx)` asks for a connection but does not finish the HTTP response or stop an await. Only wait indefinitely after it returns `true`.
 
 When a connection closes, its render and subscriptions are dropped. The browser reconnects and starts a fresh render with its current inputs and signal values. Local variables and subscriptions are created again, so the live body should read the current state on every run. Start long-running jobs separately and observe their progress here to avoid starting them again on reconnect.
 
@@ -133,11 +133,11 @@ When a connection closes, its render and subscriptions are dropped. The browser 
 If markup fails to render, [`emit!`] returns `Err`. Propagate the error with `?`, or handle it and emit a fallback:
 
 ```rust
-# use topcoat::{Result, view::*};
+# use topcoat::{Result, context::Cx, view::*};
 # #[component]
-# async fn forecast() -> Result<impl View> { Ok(view! { <p>"Sunny"</p> }) }
+# async fn forecast(cx: &Cx) -> Result<impl View> { Ok(view! { <p>"Sunny"</p> }) }
 # #[component]
-# async fn example() -> Result<impl View> {
+# async fn example(cx: &Cx) -> Result<impl View> {
 Ok(view! {
     <h1>"Weather"</h1>
     (live! {
@@ -162,11 +162,12 @@ A live region implements `View`. A component can return it directly:
 ```rust
 use topcoat::{
     Result,
+    context::Cx,
     view::{View, component, emit, live, view},
 };
 
 #[component]
-async fn daily_quote() -> Result<impl View> {
+async fn daily_quote(cx: &Cx) -> Result<impl View> {
     Ok(live! {
         emit! { <p>"Loading..."</p> }?;
         let quote = fetch_quote().await;
@@ -176,7 +177,7 @@ async fn daily_quote() -> Result<impl View> {
 # async fn fetch_quote() -> &'static str { "..." }
 
 #[component]
-async fn page() -> Result<impl View> {
+async fn page(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <h1>"Quote of the day"</h1>
         daily_quote()
@@ -190,28 +191,28 @@ Regions need a stable identity across renders. When a `view!` loop contains live
 
 # Request Context
 
-Inside a [`component`], the request context is available implicitly. In a plain function, pass it at the start of the live region:
+`live!` uses the surrounding variable named `cx` to identify the live region. Its body captures variables by move, like an `async move` block. This works the same way inside a [`component`] or an ordinary function:
 
 ```rust
 use topcoat::{context::Cx, view::{View, emit, live}};
 
 fn greeting(cx: &Cx) -> impl View {
-    live! { cx => emit! { <p>"Hello"</p> } }
+    live! { emit! { <p>"Hello"</p> } }
 }
 ```
 
-With `cx =>`, the returned view owns a clone of the supplied context. Without `cx =>`, it borrows the enclosing body's context. Emissions use that context implicitly. An individual emission can use another context with `emit! { cx => ... }`. See the [`view!`] guide's section on rendering outside a component.
+`emit!` borrows the `cx` in scope at each emission. To add or override context values for the region, shadow `cx` with `let cx = cx.with(value);` before `live!`. To change the context for emitted content, shadow `cx` inside the live body before `emit!`. See the [`view!` context guide](macro.view.html#request-context) for shadowing and capture ownership.
 
 # Suspense And Error Boundaries
 
 The [`suspense`] component shows a fallback while its child content loads. If the child is ready immediately, the fallback never appears:
 
 ```rust
-# use topcoat::{Result, view::*};
+# use topcoat::{Result, context::Cx, view::*};
 # #[component]
-# async fn quote() -> Result<impl View> { Ok(view! { <blockquote>"..."</blockquote> }) }
+# async fn quote(cx: &Cx) -> Result<impl View> { Ok(view! { <blockquote>"..."</blockquote> }) }
 # #[component]
-# async fn example() -> Result<impl View> {
+# async fn example(cx: &Cx) -> Result<impl View> {
 Ok(view! {
     suspense(
         fallback: view! { <p>"Loading..."</p> },
@@ -224,11 +225,11 @@ Ok(view! {
 The [`error_boundary`] component renders its child content and swaps in a fallback built from the error when any part of it fails:
 
 ```rust
-# use topcoat::{Result, view::*};
+# use topcoat::{Result, context::Cx, view::*};
 # #[component]
-# async fn stats() -> Result<impl View> { Ok(view! { <p>"3 visits today"</p> }) }
+# async fn stats(cx: &Cx) -> Result<impl View> { Ok(view! { <p>"3 visits today"</p> }) }
 # #[component]
-# async fn example() -> Result<impl View> {
+# async fn example(cx: &Cx) -> Result<impl View> {
 Ok(view! {
     error_boundary(
         fallback: |error| Ok(view! {
@@ -243,6 +244,8 @@ Ok(view! {
 Use [`live!`] directly when you need to control the updates, such as showing progress or retrying after a failure.
 
 [`EmitToken`]: struct.EmitToken.html
+[`RuntimeLayer`]: https://docs.rs/topcoat/latest/topcoat/runtime/struct.RuntimeLayer.html
+[`RuntimeLayer::max_runs_per_connection`]: https://docs.rs/topcoat/latest/topcoat/runtime/struct.RuntimeLayer.html#method.max_runs_per_connection
 [`Result`]: ../type.Result.html
 [`component`]: attr.component.html
 [`connected(cx)`]: https://docs.rs/topcoat/latest/topcoat/runtime/fn.connected.html

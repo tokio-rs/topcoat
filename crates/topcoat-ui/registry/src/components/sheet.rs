@@ -1,5 +1,6 @@
 use topcoat::{
     Result,
+    context::Cx,
     runtime::Expr,
     view::{Attributes, Child, StaticClass, View, class, component, view},
 };
@@ -8,7 +9,7 @@ use topcoat::{
 /// state so the native closed state remains hidden.
 const OVERLAY: StaticClass = class!(
     "fixed inset-0 z-50 size-full max-h-none max-w-none overflow-hidden",
-    "bg-background/80 text-foreground backdrop-blur-sm open:flex",
+    "bg-black/50 text-foreground open:flex",
 );
 
 /// Classes that fade the overlay in and out. `allow-discrete` keeps it displayed
@@ -44,6 +45,7 @@ const FADE: StaticClass = class!(
 /// ```
 #[component]
 pub async fn sheet(
+    cx: &Cx,
     /// Whether the sheet shows.
     #[into]
     open: Expr<bool>,
@@ -129,6 +131,7 @@ const CONTENT: StaticClass = class!(
 /// dimensions.
 #[component]
 pub async fn sheet_content(
+    cx: &Cx,
     /// The edge the panel lies against.
     #[default]
     side: SheetSide,

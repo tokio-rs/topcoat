@@ -1,5 +1,5 @@
 use quote::quote;
-use topcoat_core_grammar::testing::assert_deterministic;
+use topcoat_core_grammar::common::testing::assert_deterministic;
 use topcoat_runtime_grammar::{
     expr::ExprInput, procedure::Procedure, record::Record, shard::Shard,
 };
@@ -71,7 +71,7 @@ fn shard_with_path() {
         Shard::parse(
             quote! { "/search/results" },
             quote! {
-                async fn results(query: String) -> Result<impl View> {
+                async fn results(cx: &Cx, query: String) -> Result<impl View> {
                     Ok(view! { <p>(query)</p> })
                 }
             },

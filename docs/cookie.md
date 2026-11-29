@@ -1,16 +1,16 @@
-Topcoat reads and writes cookies through a jar shared by the request. Register `.cookies()` on the router, then call `cookies(cx)` to read cookies or queue changes. When the handler returns, Topcoat adds the changes to the response as `Set-Cookie` headers. This also works when the handler returns an error or redirect.
+Topcoat reads and writes cookies through a jar shared by the request. Add a [`CookieLayer`] to the router, then call `cookies(cx)` to read cookies or queue changes. When the handler returns, Topcoat adds the changes to the response as `Set-Cookie` headers. This also works when the handler returns an error or redirect.
 
 Cookies are part of the default feature set, and everything below is re-exported from `topcoat::cookie`. Topcoat builds on the `cookie` crate: a cookie is a [`Cookie`], and signing and encryption use its [`Key`].
 
 ```rust,standalone_crate
 use topcoat::router::module_router;
 use topcoat::{
-    cookie::RouterBuilderCookieExt,
+    cookie::CookieLayer,
     router::Router,
 };
 
 let router = module_router!()
-    .cookies()
+    .layer(CookieLayer::new())
     .build();
 ```
 
@@ -81,7 +81,7 @@ use topcoat::{
 };
 # use topcoat::view::component;
 # #[component]
-# async fn figures() -> Result<impl View> { Ok(view! { <p>"42"</p> }) }
+# async fn figures(cx: &Cx) -> Result<impl View> { Ok(view! { <p>"42"</p> }) }
 
 #[page]
 async fn report(cx: &Cx) -> Result<impl View> {
@@ -98,23 +98,25 @@ async fn report(cx: &Cx) -> Result<impl View> {
 }
 ```
 
-# Building cookies with `cookie!`
+# Cookie attributes
 
-For cookies with several attributes, the [`cookie!`] macro is more compact than the builder. It mirrors the [`Set-Cookie`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) header: the `name = value` pair first, then any number of `;`-separated attributes.
+Chain the builder's methods to set several attributes. `add` and `remove` also accept the builder without a final `build()`:
 
 ```rust
-use topcoat::cookie::{Cookie, SameSite, cookie, time::Duration};
+# fn _example(cx: &topcoat::context::Cx) {
+use topcoat::cookie::{Cookie, Cookies, SameSite, cookies, time::Duration};
 
-let plain: Cookie = cookie!("theme" = "dark");
+let token = String::from("abc123");
 
-let session: Cookie = cookie! {
-    "session" = "abc123";
-    Path = "/";
-    Secure;
-    HttpOnly;
-    SameSite = Lax;
-    MaxAge = Duration::hours(1)
-};
+cookies(cx).add(
+    Cookie::build(("session", token))
+        .path("/")
+        .max_age(Duration::hours(1))
+        .secure(true)
+        .http_only(true)
+        .same_site(SameSite::Lax),
+);
+# }
 ```
 
 # Default and override attributes
@@ -126,7 +128,7 @@ Use the [`Cookies`] methods to apply shared attributes to cookies written throug
 
 ```rust
 # fn _example(cx: &topcoat::context::Cx) {
-use topcoat::cookie::{Cookies, SameSite, cookie, cookies};
+use topcoat::cookie::{Cookies, SameSite, cookies};
 
 let jar = cookies(cx)
     .default_secure(true)
@@ -135,7 +137,7 @@ let jar = cookies(cx)
     .default_path("/");
 
 // Picks up Secure, HttpOnly, SameSite=Lax, Path=/ from the defaults above.
-jar.add(cookie!("session" = "abc123"));
+jar.add(("session", "abc123"));
 # }
 ```
 
@@ -181,12 +183,12 @@ Prefix adapters accept both bare names and names that already carry their prefix
 
 ```rust
 # fn _example(cx: &topcoat::context::Cx) {
-use topcoat::cookie::{Cookies, cookie, cookies};
+use topcoat::cookie::{Cookies, cookies};
 
 let jar = cookies(cx).override_prefix_host();
 
 // Stored as `__Host-session`, forced Secure + Path=/, no Domain.
-jar.add(cookie!("session" = "abc123"));
+jar.add(("session", "abc123"));
 
 // Looked up under the prefixed name; returns it with the prefix stripped.
 let session = jar.get("session");
@@ -203,12 +205,12 @@ A signed cookie lets the server detect changes to its value. The client can stil
 
 ```rust
 # fn _example(cx: &topcoat::context::Cx) {
-use topcoat::cookie::{Cookies, Key, cookie, cookies};
+use topcoat::cookie::{Cookies, Key, cookies};
 
 let key = Key::generate();
 let jar = cookies(cx).signed(&key);
 
-jar.add(cookie!("user_id" = "42"));
+jar.add(("user_id", "42"));
 
 // Returns the cookie only if the signature checks out.
 let user_id = jar.get("user_id");
@@ -221,12 +223,12 @@ A private cookie encrypts and authenticates its value. The client cannot read th
 
 ```rust
 # fn _example(cx: &topcoat::context::Cx) {
-use topcoat::cookie::{Cookies, Key, cookie, cookies};
+use topcoat::cookie::{Cookies, Key, cookies};
 
 let key = Key::generate();
 let jar = cookies(cx).private(&key);
 
-jar.add(cookie!("session" = "secret-token"));
+jar.add(("session", "secret-token"));
 
 let session = jar.get("session"); // None if missing or it fails to decrypt
 # }
@@ -234,44 +236,44 @@ let session = jar.get("session"); // None if missing or it fails to decrypt
 
 Signed and private jars can be combined with prefixes and attribute defaults.
 
-# Keys from app context
+# Keys from the router
 
-Share a [`Key`] across requests by registering it as [app context](crate::context::app_context):
+Add a [`Key`] to the router with [`with`](crate::router::RouterBuilder::with) so requests can use the same key:
 
 ```rust,standalone_crate
 use topcoat::{
-    cookie::{Key, RouterBuilderCookieExt},
+    cookie::{CookieLayer, Key},
     router::{Router, RouterBuilderDiscoverExt, module_router},
 };
 
 pub fn router() -> Router {
     module_router!()
         .discover()
-        .cookies()
-        .app_context(Key::generate())
+        .layer(CookieLayer::new())
+        .with(Key::generate())
         .build()
 }
 ```
 
-Then `signed_cookies(cx)` and `private_cookies(cx)` use the registered key:
+Read and write cookies with that key through `signed_cookies(cx)` or `private_cookies(cx)`:
 
 ```rust
 // src/app/api/login.rs
 use topcoat::{
     Result,
     context::Cx,
-    cookie::{Cookies, cookie, private_cookies},
+    cookie::{Cookie, Cookies, private_cookies},
     router::route,
 };
 
 #[route(POST)]
 async fn login(cx: &Cx) -> Result<&'static str> {
-    private_cookies(cx).add(cookie!("session" = "secret-token"; Path = "/"));
+    private_cookies(cx).add(Cookie::build(("session", "secret-token")).path("/"));
     Ok("logged in")
 }
 ```
 
-Both functions panic if no [`Key`] was registered. The example generates a new key at startup. To keep existing cookies valid across restarts and server instances, load the same persisted key instead.
+These helpers panic if the context has no [`Key`]. This example creates a key when the app starts. In an app that must keep cookies valid after a restart or across several servers, load the same saved key on every instance.
 
 # Typed cookie stores
 

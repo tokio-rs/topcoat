@@ -7,6 +7,7 @@ Declare web fonts in Rust and serve their CSS through the router. Each [`@font-f
 ```rust,no_run
 use topcoat::{
     Result,
+    context::Cx,
     font::{Font, font},
     router::{RouterBuilderDiscoverExt, module_router, page},
     view::{View, view},
@@ -31,7 +32,7 @@ async fn main() {
 }
 
 #[page]
-async fn home() -> Result<impl View> {
+async fn home(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html>
@@ -77,7 +78,7 @@ Use `url(asset!("./fonts/inter-400.woff2"))` for a local file. Enable the `asset
 Fontsource support lives behind the `font-fontsource` feature:
 
 ```toml
-topcoat = { version = "0.10.0", features = ["font-fontsource"] }
+topcoat = { version = "0.12.1", features = ["font-fontsource"] }
 ```
 
 Choose a font from [`families`]. By default, the declaration includes all its weights and styles in its default character subset. The browser loads the files from [jsDelivr]:

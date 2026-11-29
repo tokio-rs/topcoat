@@ -1,25 +1,37 @@
-//! Tracking of request context reads, backing `#[memoize]`'s dependency
-//! checks.
+//! Records context reads so `#[memoize]` can decide when to reuse a result.
 
 use std::{
     any::{Any, TypeId},
     sync::{Arc, Mutex},
 };
 
-use crate::context::{BindingId, RequestContext};
+use crate::context::{BindingId, Scope};
 
-/// One observed request context read: the type that was looked up and the
-/// identity of the binding it resolved to, or `None` if no value was
-/// registered.
+/// A saved context read, including its type and what it found.
 ///
-/// A read stays valid for a context as long as that context resolves the same
-/// type to the same binding. Scopes only ever add or shadow bindings, so a
-/// read is invalidated in exactly one of two ways: a present read by
-/// shadowing the type, an absence read by registering it.
+/// A saved read matches a context if reading its type there finds the same
+/// thing. Shadowing the value breaks that match. If the read found nothing,
+/// adding a value of that type breaks the match too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContextRead {
     type_id: TypeId,
-    binding_id: Option<BindingId>,
+    found: Found,
+}
+
+/// What a saved read found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    /// The closest value of the type, or `None` if there was none.
+    Closest(Option<BindingId>),
+    /// Every value of the type.
+    ///
+    /// `request` is the newest request value, whose ID identifies all
+    /// request values of the type. `sealed` is the newest sealed layer,
+    /// whose ID identifies all sealed layers.
+    All {
+        request: Option<BindingId>,
+        sealed: Option<BindingId>,
+    },
 }
 
 impl ContextRead {
@@ -30,68 +42,105 @@ impl ContextRead {
     {
         Self {
             type_id: TypeId::of::<T>(),
-            binding_id,
+            found: Found::Closest(binding_id),
         }
     }
 
-    /// Returns whether `context` still resolves this read's type to the
-    /// binding that was observed.
-    pub(crate) fn matches(&self, context: &RequestContext) -> bool {
-        context.binding_id(self.type_id) == self.binding_id
+    /// Records that every value of `T` in `scope` was read.
+    pub(crate) fn all<T>(scope: &Scope) -> Self
+    where
+        T: Any,
+    {
+        Self::all_of(TypeId::of::<T>(), scope)
+    }
+
+    /// Records that every value of `type_id` in `scope` was read.
+    fn all_of(type_id: TypeId, scope: &Scope) -> Self {
+        Self {
+            type_id,
+            found: Found::All {
+                request: scope.request_binding_id(type_id),
+                sealed: scope.sealed_id(),
+            },
+        }
+    }
+
+    /// Checks whether reading this read's type in `scope` would find the
+    /// same values.
+    pub(crate) fn matches(&self, scope: &Scope) -> bool {
+        match self.found {
+            Found::Closest(binding_id) => scope.binding_id(self.type_id) == binding_id,
+            Found::All { .. } => Self::all_of(self.type_id, scope) == *self,
+        }
+    }
+
+    /// Re-expresses this read relative to `entry`, the scope a tracked call
+    /// started with. Returns `None` if the read does not depend on `entry`.
+    ///
+    /// A closest read that `entry` does not match found a value the call
+    /// added itself, so it is dropped. A read of every value is kept but
+    /// re-read from `entry`. Values the call added only stack on top of the
+    /// values of `entry`, so the walk also visited every value of `entry`.
+    fn relative_to(&self, entry: &Scope) -> Option<Self> {
+        match self.found {
+            Found::Closest(_) => self.matches(entry).then_some(*self),
+            Found::All { .. } => Some(Self::all_of(self.type_id, entry)),
+        }
     }
 }
 
-/// Records the request context reads made through one tracked call.
+/// Collects context reads for one function call.
 ///
-/// A tracker is installed on a [`Cx`] handle with [`Cx::track`] and travels
-/// with every handle derived from it, including clones moved to other
-/// threads. Each read is checked against the scope the tracked call was
-/// entered with: a read that resolves differently there went through a
-/// binding the tracked body created itself, which its caller cannot see, so
-/// it is not a dependency and is dropped.
+/// [`Cx::track`] attaches the tracker to a handle. Children and clones keep
+/// it, including clones sent to other threads. The tracker compares reads
+/// with the context at the start of the call. It ignores reads of values
+/// added by the function itself, since those do not depend on the caller.
 ///
 /// [`Cx`]: crate::context::Cx
 /// [`Cx::track`]: crate::context::Cx::track
 #[derive(Debug)]
 pub(crate) struct ContextTracker {
     /// The scope the tracked call was entered with.
-    entry: Arc<RequestContext>,
+    entry: Arc<Scope>,
     reads: Mutex<Vec<ContextRead>>,
 }
 
 impl ContextTracker {
     /// Creates a tracker for a call entered with the scope `entry`.
-    pub(crate) fn new(entry: Arc<RequestContext>) -> Self {
+    pub(crate) fn new(entry: Arc<Scope>) -> Self {
         Self {
             entry,
             reads: Mutex::new(Vec::new()),
         }
     }
 
-    /// Records `read`, unless it resolved through a binding the tracked call
+    /// Records `read`, unless it only found a binding the tracked call
     /// created itself.
     pub(crate) fn record(&self, read: ContextRead) {
         self.merge(&[read]);
     }
 
-    /// Records every read in `reads` that passes the entry filter, skipping
+    /// Records every read in `reads` relative to the entry scope, skipping
     /// reads already recorded.
     ///
     /// Replaying a nested tracked call's reads through this re-expresses them
-    /// relative to this tracker's own entry scope: a read whose value was
-    /// shadowed after tracking started resolves through a binding the tracked
-    /// call created itself, so it is not a dependency and is dropped, even
-    /// where it was a genuine dependency of the nested call.
+    /// relative to this tracker's own entry scope: a closest read whose value
+    /// was shadowed after tracking started resolves through a binding the
+    /// tracked call created itself, so it is not a dependency and is dropped,
+    /// even where it was a genuine dependency of the nested call. A read of
+    /// every value is re-read from the entry scope instead, since the walk
+    /// continues into the values of the entry scope.
     pub(crate) fn merge(&self, reads: &[ContextRead]) {
-        // A body that read no request context has nothing to contribute, and is
-        // common enough to be worth keeping off the lock.
+        // Skip the lock when the function read no context values.
         if reads.is_empty() {
             return;
         }
         let mut own = self.reads.lock().expect("context tracker lock poisoned");
         for read in reads {
-            if read.matches(&self.entry) && !own.contains(read) {
-                own.push(*read);
+            if let Some(read) = read.relative_to(&self.entry)
+                && !own.contains(&read)
+            {
+                own.push(read);
             }
         }
     }
@@ -109,121 +158,101 @@ impl ContextTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::{Cx, request_context, try_request_context};
+    use crate::context::{Cx, context, iter_context, try_context};
 
     struct Session;
     struct Theme;
 
-    /// Records what `context` currently resolves `T` to.
-    fn observe<T: Any>(context: &RequestContext) -> ContextRead {
-        ContextRead::new::<T>(context.binding_id(TypeId::of::<T>()))
-    }
-
     /// Observes what `cx`'s scope currently resolves `T` to, for building
     /// expected reads.
     fn expected<T: Any>(cx: &Cx) -> ContextRead {
-        observe::<T>(&cx.state.request_context)
+        ContextRead::new::<T>(cx.scope().binding_id(TypeId::of::<T>()))
     }
 
     #[test]
-    fn a_present_read_matches_its_own_context() {
-        let mut context = RequestContext::new();
-        context.insert(Session);
+    fn a_present_read_matches_its_own_scope() {
+        let cx = Cx::new().with(Session);
 
-        let read = observe::<Session>(&context);
-        assert!(read.matches(&context));
+        let read = expected::<Session>(&cx);
+        assert!(read.matches(cx.scope()));
     }
 
     #[test]
     fn shadowing_invalidates_a_present_read() {
-        let mut context = RequestContext::new();
-        context.insert(Session);
-        let read = observe::<Session>(&context);
+        let cx = Cx::new().with(Session);
+        let read = expected::<Session>(&cx);
 
-        let mut shadowed = context.clone();
-        shadowed.insert(Session);
+        let shadowed = cx.with(Session);
 
-        assert!(read.matches(&context));
-        assert!(!read.matches(&shadowed));
+        assert!(read.matches(cx.scope()));
+        assert!(!read.matches(shadowed.scope()));
     }
 
     #[test]
     fn an_absence_read_matches_while_the_type_is_absent() {
-        let context = RequestContext::new();
-        let read = observe::<Session>(&context);
-        assert!(read.matches(&context));
+        let cx = Cx::new();
+        let read = expected::<Session>(&cx);
+        assert!(read.matches(cx.scope()));
     }
 
     #[test]
     fn registering_the_type_invalidates_an_absence_read() {
-        let context = RequestContext::new();
-        let read = observe::<Session>(&context);
+        let cx = Cx::new();
+        let read = expected::<Session>(&cx);
 
-        let mut extended = context.clone();
-        extended.insert(Session);
+        let extended = cx.with(Session);
 
-        assert!(read.matches(&context));
-        assert!(!read.matches(&extended));
+        assert!(read.matches(cx.scope()));
+        assert!(!read.matches(extended.scope()));
     }
 
     #[test]
     fn an_unrelated_binding_leaves_a_read_valid() {
-        let mut context = RequestContext::new();
-        context.insert(Session);
-        let read = observe::<Session>(&context);
+        let cx = Cx::new().with(Session);
+        let read = expected::<Session>(&cx);
 
-        let mut extended = context.clone();
-        extended.insert(Theme);
+        let extended = cx.with(Theme);
 
-        assert!(read.matches(&extended));
-    }
-
-    #[test]
-    fn a_cloned_context_keeps_reads_valid() {
-        let mut context = RequestContext::new();
-        context.insert(Session);
-        let read = observe::<Session>(&context);
-
-        assert!(read.matches(&context.clone()));
+        assert!(read.matches(extended.scope()));
     }
 
     #[test]
     fn a_present_read_is_recorded() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (child, tracker) = cx.track();
 
-        let _: &Session = request_context(&child);
+        let _: &Session = context(&child);
 
         assert_eq!(tracker.take_reads(), [expected::<Session>(&cx)]);
     }
 
     #[test]
     fn an_absence_read_is_recorded() {
-        let cx = Cx::default();
+        let cx = Cx::new();
         let (child, tracker) = cx.track();
 
-        assert!(try_request_context::<Session>(&child).is_none());
+        assert!(try_context::<Session>(&child).is_none());
         assert_eq!(tracker.take_reads(), [expected::<Session>(&cx)]);
     }
 
     #[test]
     fn a_repeated_read_is_recorded_once() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (child, tracker) = cx.track();
 
-        let _ = try_request_context::<Session>(&child);
-        let _ = try_request_context::<Session>(&child);
+        let _ = try_context::<Session>(&child);
+        let _ = try_context::<Session>(&child);
 
         assert_eq!(tracker.take_reads(), [expected::<Session>(&cx)]);
     }
 
     #[test]
     fn distinct_reads_are_all_recorded() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (child, tracker) = cx.track();
 
-        let _ = try_request_context::<Session>(&child);
-        let _ = try_request_context::<Theme>(&child);
+        let _ = try_context::<Session>(&child);
+        let _ = try_context::<Theme>(&child);
 
         assert_eq!(
             tracker.take_reads(),
@@ -233,64 +262,64 @@ mod tests {
 
     #[test]
     fn an_inherited_read_through_a_derived_scope_is_recorded() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (child, tracker) = cx.track();
         let derived = child.with(Theme);
 
-        let _ = try_request_context::<Session>(&derived);
+        let _ = try_context::<Session>(&derived);
 
         assert_eq!(tracker.take_reads(), [expected::<Session>(&cx)]);
     }
 
     #[test]
     fn a_read_of_an_internal_binding_is_not_recorded() {
-        let cx = Cx::default();
+        let cx = Cx::new();
         let (child, tracker) = cx.track();
         let derived = child.with(Theme);
 
-        let _ = try_request_context::<Theme>(&derived);
+        let _ = try_context::<Theme>(&derived);
 
         assert_eq!(tracker.take_reads(), []);
     }
 
     #[test]
     fn a_read_of_an_internal_shadowing_binding_is_not_recorded() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (child, tracker) = cx.track();
         let derived = child.with(Session);
 
-        let _ = try_request_context::<Session>(&derived);
+        let _ = try_context::<Session>(&derived);
 
         assert_eq!(tracker.take_reads(), []);
     }
 
     #[test]
     fn a_read_through_the_untracked_original_is_not_recorded() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (_child, tracker) = cx.track();
 
-        let _ = try_request_context::<Session>(&cx);
+        let _ = try_context::<Session>(&cx);
 
         assert_eq!(tracker.take_reads(), []);
     }
 
     #[test]
     fn a_read_through_a_clone_of_the_tracked_handle_is_recorded() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (child, tracker) = cx.track();
 
-        let _ = try_request_context::<Session>(&child.clone());
+        let _ = try_context::<Session>(&child.clone());
 
         assert_eq!(tracker.take_reads(), [expected::<Session>(&cx)]);
     }
 
     #[test]
     fn a_read_on_another_thread_is_recorded() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (child, tracker) = cx.track();
 
         std::thread::spawn(move || {
-            let _ = try_request_context::<Session>(&child);
+            let _ = try_context::<Session>(&child);
         })
         .join()
         .expect("tracked thread panicked");
@@ -300,7 +329,7 @@ mod tests {
 
     #[test]
     fn merge_applies_the_entry_filter_and_deduplicates() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (child, tracker) = cx.track();
         let scoped = child.with(Theme);
         let inherited = expected::<Session>(&cx);
@@ -312,12 +341,85 @@ mod tests {
     }
 
     #[test]
+    fn shadowing_invalidates_an_iteration_read() {
+        let cx = Cx::new().with(Session);
+        let read = ContextRead::all::<Session>(cx.scope());
+
+        let shadowed = cx.with(Session);
+
+        assert!(read.matches(cx.scope()));
+        assert!(!read.matches(shadowed.scope()));
+    }
+
+    #[test]
+    fn an_unrelated_binding_leaves_an_iteration_read_valid() {
+        let cx = Cx::new().with(Session);
+        let read = ContextRead::all::<Session>(cx.scope());
+
+        let extended = cx.with(Theme);
+
+        assert!(read.matches(extended.scope()));
+    }
+
+    #[test]
+    fn other_sealed_layers_invalidate_an_iteration_read() {
+        let cx = Cx::new().with_shared(Arc::default());
+        let read = ContextRead::all::<Session>(cx.scope());
+
+        assert!(!read.matches(Cx::new().with_shared(Arc::default()).scope()));
+    }
+
+    #[test]
+    fn an_iteration_read_is_recorded() {
+        let cx = Cx::new().with(Session);
+        let (child, tracker) = cx.track();
+
+        let _ = iter_context::<Session>(&child).count();
+
+        assert_eq!(
+            tracker.take_reads(),
+            [ContextRead::all::<Session>(cx.scope())]
+        );
+    }
+
+    #[test]
+    fn an_iteration_through_an_internal_binding_is_recorded_from_the_entry() {
+        let cx = Cx::new().with(Session);
+        let (child, tracker) = cx.track();
+        let derived = child.with(Session);
+
+        let _ = iter_context::<Session>(&derived).count();
+
+        assert_eq!(
+            tracker.take_reads(),
+            [ContextRead::all::<Session>(cx.scope())]
+        );
+    }
+
+    #[test]
+    fn closest_and_iteration_reads_of_one_type_are_both_recorded() {
+        let cx = Cx::new().with(Session);
+        let (child, tracker) = cx.track();
+
+        let _ = try_context::<Session>(&child);
+        let _ = iter_context::<Session>(&child).count();
+
+        assert_eq!(
+            tracker.take_reads(),
+            [
+                expected::<Session>(&cx),
+                ContextRead::all::<Session>(cx.scope())
+            ]
+        );
+    }
+
+    #[test]
     fn a_nested_track_replaces_the_inherited_tracker() {
-        let cx = Cx::default().with(Session);
+        let cx = Cx::new().with(Session);
         let (child, outer) = cx.track();
         let (nested, inner) = child.track();
 
-        let _ = try_request_context::<Session>(&nested);
+        let _ = try_context::<Session>(&nested);
 
         assert_eq!(outer.take_reads(), []);
         assert_eq!(inner.take_reads(), [expected::<Session>(&cx)]);

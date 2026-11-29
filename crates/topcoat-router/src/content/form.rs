@@ -34,6 +34,7 @@ use crate::{
 /// use serde::{Deserialize, Serialize};
 /// use topcoat::{
 ///     Result,
+///     context::Cx,
 ///     router::{
 ///         content::{Form, Json},
 ///         route,
@@ -47,7 +48,7 @@ use crate::{
 /// }
 ///
 /// #[route(GET)]
-/// async fn search(Form(input): Form<Search>) -> Result<Json<Search>> {
+/// async fn search(cx: &Cx, Form(input): Form<Search>) -> Result<Json<Search>> {
 ///     Ok(Json(input))
 /// }
 /// ```
@@ -196,7 +197,7 @@ fn form_content_type(content_type: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use http::{Method, Request, header::CONTENT_TYPE};
-    use topcoat_core::context::{Cx, CxTestBuilder};
+    use topcoat_core::context::Cx;
 
     use super::*;
     use crate::{
@@ -218,7 +219,7 @@ mod tests {
 
         let (parts, ()) = builder.body(()).expect("request should build").into_parts();
 
-        CxTestBuilder::new().request_context(parts).build()
+        Cx::new().with(parts)
     }
 
     #[tokio::test]
@@ -343,7 +344,7 @@ mod tests {
             ("a".to_owned(), "1".to_owned()),
             ("b".to_owned(), "two".to_owned()),
         ])
-        .into_response(&Cx::default())
+        .into_response(&Cx::new())
         .expect("serialization succeeds");
 
         assert_eq!(

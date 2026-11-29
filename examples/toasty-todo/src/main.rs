@@ -4,7 +4,7 @@ use serde::Deserialize;
 use toasty::Db;
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
     router::{Slot, href, layout, module_router, page},
     view::{View, component, view},
 };
@@ -21,7 +21,7 @@ async fn main() {
 
     db.push_schema().await.unwrap();
 
-    topcoat::start(module_router!().app_context(db).build())
+    topcoat::start(module_router!().with(db).build())
         .await
         .unwrap();
 }
@@ -29,7 +29,7 @@ async fn main() {
 // Toasty statements require a mutable database handle.
 // Cloning `Db` is inexpensive because it is a handle to the underlying pool.
 fn db(cx: &Cx) -> Db {
-    app_context::<Db>(cx).clone()
+    context::<Db>(cx).clone()
 }
 
 #[derive(Debug, toasty::Model)]
@@ -44,7 +44,7 @@ struct Todo {
 }
 
 #[layout]
-async fn root(slot: Slot<'_>) -> Result<impl View> {
+async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html>
@@ -101,13 +101,13 @@ async fn home(cx: &Cx) -> Result<impl View> {
 // --- Components -------------------------------------------------------------
 
 #[component]
-async fn toggle_checkbox(todo: &Todo) -> Result<impl View> {
+async fn toggle_checkbox(cx: &Cx, todo: &Todo) -> Result<impl View> {
     Ok(view! {
         <form
             method="post"
             action=(href!(
                 crate::todos::todo_id::toggle::toggle,
-                crate::todos::todo_id::TodoId(todo.id),
+                crate::todos::todo_id: todo.id,
             ))
         >
             <input type="checkbox" checked=(todo.done) onchange="this.form.submit()">
@@ -116,13 +116,13 @@ async fn toggle_checkbox(todo: &Todo) -> Result<impl View> {
 }
 
 #[component]
-async fn delete_button(todo: &Todo) -> Result<impl View> {
+async fn delete_button(cx: &Cx, todo: &Todo) -> Result<impl View> {
     Ok(view! {
         <form
             method="post"
             action=(href!(
                 crate::todos::todo_id::delete::delete,
-                crate::todos::todo_id::TodoId(todo.id),
+                crate::todos::todo_id: todo.id,
             ))
         >
             <button type="submit">"delete"</button>

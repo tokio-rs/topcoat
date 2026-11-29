@@ -3,7 +3,7 @@
 use core::fmt;
 use std::str::FromStr;
 
-use crate::context::{Cx, try_app_context};
+use crate::context::{Cx, try_context};
 
 /// The absolute URL an application is publicly reachable at, like
 /// `https://example.com`.
@@ -13,9 +13,9 @@ use crate::context::{Cx, try_app_context};
 /// path prefix supports applications mounted below the host root, such as
 /// `https://example.com/app`.
 ///
-/// Register one on the router builder with `.base_url(...)`, read it back
-/// with [`base_url`] or [`try_base_url`], and resolve paths against it with
-/// [`join`](BaseUrl::join):
+/// Add one to the router's context with `.with(BaseUrl::new(...)?)`, read it
+/// back with [`base_url`] or [`try_base_url`], and resolve paths against it
+/// with [`join`](BaseUrl::join).
 ///
 /// ```
 /// use topcoat::context::BaseUrl;
@@ -176,12 +176,12 @@ pub enum BaseUrlError {
     HasFragment,
 }
 
-/// Returns the [`BaseUrl`] registered on the router.
+/// Returns the [`BaseUrl`] in the context.
 ///
 /// # Panics
 ///
-/// Panics if no base URL has been registered. Register one on the router
-/// builder with `.base_url(...)`.
+/// Panics if the context has no base URL. Add one to the router's context
+/// with `.with(BaseUrl::new(...)?)`.
 ///
 /// # Examples
 ///
@@ -199,22 +199,20 @@ pub fn base_url(cx: &Cx) -> &BaseUrl {
         Some(base_url) => base_url,
         None => panic!(
             "attempted to access the base URL, but none was registered; \
-             register one on the router builder with `.base_url(...)`"
+             add one to the router builder with `.with(BaseUrl::new(...)?)`"
         ),
     }
 }
 
-/// Returns the [`BaseUrl`] registered on the router, or `None` if none has
-/// been registered.
+/// Returns the [`BaseUrl`] in the context, or `None` if it has none.
 #[must_use]
 pub fn try_base_url(cx: &Cx) -> Option<&BaseUrl> {
-    try_app_context(cx)
+    try_context(cx)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::CxTestBuilder;
 
     #[test]
     fn accepts_and_normalizes_absolute_http_urls() -> Result<(), BaseUrlError> {
@@ -299,9 +297,7 @@ mod tests {
 
     #[test]
     fn reads_the_registered_base_url_from_context() -> Result<(), BaseUrlError> {
-        let cx = CxTestBuilder::new()
-            .app_context(BaseUrl::new("https://example.com")?)
-            .build();
+        let cx = Cx::new().with(BaseUrl::new("https://example.com")?);
 
         assert_eq!(base_url(&cx).as_str(), "https://example.com");
         assert_eq!(
@@ -314,14 +310,14 @@ mod tests {
 
     #[test]
     fn try_base_url_is_none_when_unregistered() {
-        let cx = Cx::default();
+        let cx = Cx::new();
         assert_eq!(try_base_url(&cx), None);
     }
 
     #[test]
     #[should_panic(expected = "attempted to access the base URL")]
     fn base_url_panics_when_unregistered() {
-        let cx = Cx::default();
+        let cx = Cx::new();
         let _ = base_url(&cx);
     }
 }

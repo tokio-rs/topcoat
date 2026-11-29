@@ -7,14 +7,17 @@ use std::{
 };
 
 use topcoat_core::{
-    context::{AppContext, ContextValues, Cx, RequestContext, try_request_context, with_identity},
+    context::{ContextMap, ContextValues, Cx, context, try_context, with_identity},
     error::Result,
 };
+use yoke::{Yoke, Yokeable};
 
 use crate::{
-    Body, Endpoint, EndpointIndex, Endpoints, Layer, Next, OriginLayer, RawPathParams, Route,
-    RouteId, RouteIndex, RouterBuilder, Routes, Terminal, TrustedProxies,
+    Body, Endpoint, Next, Path, RawPathParams, RegisteredRoute, RouteEntry, RouteId, RouterBuilder,
+    Terminal,
+    arena::RouterCell,
     error::{RewriteChain, RewriteError, internal_server_response, respond},
+    origin_policy,
     proxy::ClientIp,
     request::{OriginalParts, Request},
     response::{Response, ResponseHeaders, response_headers},
@@ -42,9 +45,9 @@ use crate::{
 /// Clones share the same routing tables, so cloning is cheap.
 #[derive(Clone)]
 pub struct Router {
-    /// The routing tables, shared with every request context this router
-    /// creates.
-    inner: Arc<RouterInner>,
+    /// The arena and routing tables, shared with every request context this
+    /// router creates.
+    inner: Arc<RouterCell>,
 }
 
 impl Router {
@@ -55,9 +58,9 @@ impl Router {
     }
 
     /// Wraps finalized routing tables into a router.
-    pub(crate) fn new(inner: RouterInner) -> Self {
+    pub(crate) fn new(cell: RouterCell) -> Self {
         Self {
-            inner: Arc::new(inner),
+            inner: Arc::new(cell),
         }
     }
 
@@ -71,23 +74,25 @@ impl Router {
     /// while processing the request becomes a `500 Internal Server Error`
     /// response.
     pub async fn handle(&self, request: Request) -> Response {
-        self.handle_with(request, RequestContext::new()).await
+        self.handle_with(request, ContextMap::new()).await
     }
 
-    /// Handles a request with additional values in its request context.
+    /// Handles a request with extra context values supplied by the caller.
     ///
-    /// Works like [`handle`](Self::handle). Pass a tuple of values or a
-    /// [`RequestContext`]. Routes and layers can read these values with
-    /// [`request_context`](topcoat_core::context::request_context).
+    /// Pass a tuple or a [`ContextMap`]. Handling follows [`handle`](Self::handle),
+    /// with these values available through
+    /// [`context`](topcoat_core::context::context). They shadow values of
+    /// the same type added on the router builder.
     ///
-    /// Each request and internal rewrite gets a fresh context containing
-    /// these values. A rewrite can replace a value by supplying another
-    /// of the same type. The router's own values, such as request parts
-    /// and path parameters, always take precedence.
+    /// Every rewrite starts with a fresh context and keeps these values.
+    /// A rewrite can replace one by supplying the same type again. The
+    /// router's request data, such as request parts and path parameters,
+    /// shadows supplied values.
     ///
-    /// A route or layer can call this to handle another request. The new
-    /// request has its own context, with only the values explicitly passed
-    /// here. Its response is returned to the caller.
+    /// A route or layer can use this method to make another request to the
+    /// router and receive its response. That request gets its own context.
+    /// It sees the router's values and those passed here, but does not inherit
+    /// other values from the calling request.
     pub async fn handle_with<V>(&self, request: Request, values: V) -> Response
     where
         V: ContextValues,
@@ -106,13 +111,49 @@ impl Router {
         .await
     }
 
+    /// Iterates over the routes registered on this router, pages included.
+    ///
+    /// Each item describes a route without a request, so the routing table
+    /// can be inspected once the router is built. The order is unspecified.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use topcoat::{
+    ///     Result,
+    ///     context::Cx,
+    ///     router::{Router, route},
+    /// };
+    ///
+    /// #[route(GET "/health")]
+    /// async fn health(cx: &Cx) -> Result<&'static str> {
+    ///     Ok("ok")
+    /// }
+    ///
+    /// let router = Router::builder().route(health).build();
+    /// let paths: Vec<_> = router.routes().map(|route| route.path().as_str()).collect();
+    ///
+    /// assert_eq!(paths, ["/health"]);
+    /// ```
+    pub fn routes(&self) -> impl Iterator<Item = RegisteredRoute<'_>> {
+        self.inner.routes().iter()
+    }
+
+    /// Returns the values registered on the router builder.
+    ///
+    /// Every request sees these values. A route's own values, read with
+    /// [`RegisteredRoute::context`], shadow them.
+    #[must_use]
+    pub fn context(&self) -> &ContextMap {
+        self.inner.context()
+    }
+
     /// Handles a request using the context values in `chain`.
     /// The caller catches panics from this future.
     async fn handle_inner(&self, request: Request, mut chain: RewriteChain) -> Response {
-        let inner = &*self.inner;
         // Resolve the client's address once from the original request,
         // before any rewrite can replace its headers.
-        let client_ip = ClientIp(inner.trusted_proxies.resolve(&request));
+        let client_ip = ClientIp(self.inner.trusted_proxies().resolve(&request));
         let (mut parts, mut body) = request.into_parts();
         let original = OriginalParts(Arc::new(parts.clone()));
 
@@ -120,10 +161,10 @@ impl Router {
             // Rewrites start with a fresh context. Keep only the values
             // passed by the caller or a rewrite, and discard any other
             // request state. Add the router's values last so they win.
-            let cx = Cx::new(Arc::clone(&inner.app_context))
+            let cx = Cx::new()
+                .with_shared(Arc::clone(self.inner.context()))
                 .with_many(chain.context().clone())
                 .with_many((
-                    Arc::clone(&self.inner),
                     ResponseHeaders::new(),
                     RawPathParams::default(),
                     original.clone(),
@@ -157,10 +198,10 @@ impl Router {
 
         // Compression runs outside every layer, so layers see uncompressed
         // bodies. The negotiation reads the request headers as the layers
-        // left them.
+        // left them. The configuration is read from the context, so a matched
+        // route's configuration shadows the router's.
         #[cfg(feature = "compression")]
-        let response = inner
-            .compression
+        let response = crate::compression(&cx)
             .compress(crate::request::headers(&cx), response)
             .await;
 
@@ -169,70 +210,68 @@ impl Router {
 
     /// Matches and runs one dispatch, retaining its context for the response.
     async fn dispatch(&self, cx: Cx, body: Body) -> (Cx, Result<Response>) {
-        let inner = &*self.inner;
+        // The match is made inside the `Yoke`, which ties its references to
+        // the router handle, so the request context can own them.
         let parts = crate::request::parts(&cx);
-        let (cx, next) = match inner.endpoints.at(parts.uri.path()) {
-            Some((endpoint_index, endpoint, params)) => {
-                let path_params = RawPathParams::from_match(
-                    endpoint.path(),
-                    params.iter().map(|(_, value)| value),
-                );
-                let route_index = endpoint.get(&parts.method).or_else(|| endpoint.any());
-                let next = match route_index {
-                    Some(index) => Next::new(&[], Terminal::Route(&inner.routes[index])),
-                    None => Next::new(&inner.always_layers, Terminal::MethodNotAllowed(endpoint)),
+        let mut path_params = RawPathParams::default();
+        let matched: Matched = Yoke::attach_to_cart(Arc::clone(&self.inner), |router| {
+            let Some((endpoint, params)) = router.at(parts.uri.path()) else {
+                return Match {
+                    endpoint: None,
+                    route: None,
                 };
-                let matched = Matched {
-                    endpoint: endpoint_index,
-                    route: route_index,
-                };
-                (cx.with_many((matched, path_params)), next)
+            };
+            path_params =
+                RawPathParams::from_match(endpoint.path(), params.iter().map(|(_, value)| value));
+            Match {
+                endpoint: Some(endpoint),
+                route: endpoint.get(&parts.method).or_else(|| endpoint.any()),
             }
-            None => (cx, Next::new(&inner.always_layers, Terminal::NotFound)),
+        });
+
+        // The route's values sit between the router's values and the
+        // request's, so request values shadow them.
+        let route_context = matched.get().route.and_then(|route| route.context).cloned();
+        let mut cx = cx.with_many((matched, path_params));
+        if let Some(route_context) = route_context {
+            cx = cx.with_shared(route_context);
+        }
+
+        let found = *context::<Matched>(&cx).get();
+        let always_layers = self.inner.always_layers();
+        let next = match (found.endpoint, found.route) {
+            (_, Some(route)) => Next::new(route.layers, Terminal::Route(route)),
+            (Some(endpoint), None) => {
+                Next::new(always_layers, Terminal::MethodNotAllowed(endpoint))
+            }
+            (None, None) => Next::new(always_layers, Terminal::NotFound),
         };
 
-        // The origin check precedes all route and pathless layers.
-        let result = inner.origin.handle(&cx, body, next).await;
+        // The origin check precedes all route and pathless layers. It reads
+        // the policy from the context, so a matched route's policy shadows
+        // the router's.
+        let result = match origin_policy(&cx).verify(&cx) {
+            Ok(()) => next.run(&cx, body).await,
+            Err(error) => Err(error.into()),
+        };
         (cx, result)
     }
 }
 
-/// The routing tables behind a [`Router`].
-///
-/// Every request carries a shared handle to these tables on its context, so
-/// request-time accessors like [`endpoint`] resolve through the router that
-/// dispatched the request.
-pub(crate) struct RouterInner {
-    /// The registered routes, indexed by the endpoints' method tables.
-    pub(crate) routes: Routes,
-    /// The registered endpoints and the matcher resolving a request URL to
-    /// one of them.
-    pub(crate) endpoints: Endpoints,
-    /// The layers registered without a path, wrapping every request. A
-    /// request matched to a route runs them as part of the route's own stack;
-    /// this stack wraps requests that matched no route.
-    pub(crate) always_layers: Box<[Arc<dyn Layer>]>,
-    /// The values shared by every request, read back via
-    /// [`app_context`](topcoat_core::context::app_context).
-    pub(crate) app_context: Arc<AppContext>,
-    /// The origin policy wrapping every request as the outermost layer.
-    pub(crate) origin: OriginLayer,
-    /// The proxies trusted to report the client's address.
-    pub(crate) trusted_proxies: TrustedProxies,
-    /// The compression applied to responses on their way out.
-    #[cfg(feature = "compression")]
-    pub(crate) compression: crate::Compression,
+/// What a request was dispatched to, as references into the router.
+#[derive(Clone, Copy, Yokeable)]
+pub(crate) struct Match<'r> {
+    /// The endpoint the request's path matched, or `None` when it matched
+    /// none (a 404).
+    pub(crate) endpoint: Option<&'r Endpoint<'r>>,
+    /// The route serving the request, or `None` when no route accepts the
+    /// method (a 405) or the path matched no endpoint.
+    pub(crate) route: Option<&'r RouteEntry<'r>>,
 }
 
-/// What a request was dispatched to, stored on its context.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Matched {
-    /// The endpoint the request's path matched.
-    endpoint: EndpointIndex,
-    /// The route serving the request, or `None` when the path matched but no
-    /// route accepts the method (a 405).
-    route: Option<RouteIndex>,
-}
+/// A [`Match`] together with the router handle that keeps its references
+/// alive. It has no lifetime, so it can be stored on the request context.
+pub(crate) type Matched = Yoke<Match<'static>, Arc<RouterCell>>;
 
 /// Returns the router handling this request.
 ///
@@ -256,17 +295,17 @@ pub fn router(cx: &Cx) -> Router {
 /// not belong to a router request.
 #[must_use]
 pub fn try_router(cx: &Cx) -> Option<Router> {
-    let inner = try_request_context::<Arc<RouterInner>>(cx)?;
+    let matched = try_context::<Matched>(cx)?;
     Some(Router {
-        inner: Arc::clone(inner),
+        inner: Arc::clone(matched.backing_cart()),
     })
 }
 
-/// Reads the router and dispatch record off a matched request's context.
-fn try_matched(cx: &Cx) -> Option<(&RouterInner, Matched)> {
-    let router = try_request_context::<Arc<RouterInner>>(cx)?;
-    let matched = try_request_context::<Matched>(cx)?;
-    Some((router, *matched))
+/// Reads what a request was dispatched to off its context, or returns `None`
+/// if no router dispatched it.
+pub(crate) fn try_matched(cx: &Cx) -> Option<Match<'_>> {
+    let matched = try_context::<Matched>(cx)?;
+    Some(*matched.get())
 }
 
 /// Returns the endpoint the current request matched.
@@ -292,7 +331,7 @@ fn try_matched(cx: &Cx) -> Option<(&RouterInner, Matched)> {
 /// ```
 #[must_use]
 #[track_caller]
-pub fn endpoint(cx: &Cx) -> &Endpoint {
+pub fn endpoint(cx: &Cx) -> &Endpoint<'_> {
     match try_endpoint(cx) {
         Some(endpoint) => endpoint,
         None => panic!("this request matched no endpoint"),
@@ -304,9 +343,8 @@ pub fn endpoint(cx: &Cx) -> &Endpoint {
 ///
 /// See [`endpoint`] for what the match holds.
 #[must_use]
-pub fn try_endpoint(cx: &Cx) -> Option<&Endpoint> {
-    let (router, matched) = try_matched(cx)?;
-    Some(&router.endpoints[matched.endpoint])
+pub fn try_endpoint(cx: &Cx) -> Option<&Endpoint<'_>> {
+    try_matched(cx)?.endpoint
 }
 
 /// Returns the route handling the current request.
@@ -317,7 +355,7 @@ pub fn try_endpoint(cx: &Cx) -> Option<&Endpoint> {
 /// endpoint, or the endpoint holds no route for the request's method.
 #[must_use]
 #[track_caller]
-pub fn route(cx: &Cx) -> &dyn Route {
+pub fn route(cx: &Cx) -> RegisteredRoute<'_> {
     match try_route(cx) {
         Some(route) => route,
         None => panic!("this request matched no route"),
@@ -328,49 +366,57 @@ pub fn route(cx: &Cx) -> &dyn Route {
 /// the path matched no endpoint (a 404), the endpoint holds no route for the
 /// request's method (a 405), or no router dispatched the request.
 #[must_use]
-pub fn try_route(cx: &Cx) -> Option<&dyn Route> {
-    let (router, matched) = try_matched(cx)?;
-    Some(&router.routes[matched.route?])
+pub fn try_route(cx: &Cx) -> Option<RegisteredRoute<'_>> {
+    let matched = try_matched(cx)?;
+    Some(RegisteredRoute::new(
+        matched.endpoint?.path(),
+        matched.route?,
+    ))
 }
 
-/// Returns the endpoint serving the route registered under `id` on the router
-/// the current request was dispatched through, or `None` if the context
-/// carries no router or the router holds no route with that identity.
+/// Returns the path the route registered under `id` is served at on the
+/// router the current request was dispatched through, or `None` if the
+/// context carries no router or the router holds no route with that identity.
 #[doc(hidden)]
 #[must_use]
-pub fn route_endpoint(cx: &Cx, id: RouteId) -> Option<&Endpoint> {
-    let router = try_request_context::<Arc<RouterInner>>(cx)?;
-    let index = router.routes.endpoint(id)?;
-    Some(&router.endpoints[index])
+pub fn route_path(cx: &Cx, id: RouteId) -> Option<&Path> {
+    let matched = try_context::<Matched>(cx)?;
+    Some(matched.backing_cart().routes().get(id)?.path())
 }
 
 /// Builds the request context of a request matched to an endpoint at `path`,
 /// as the router assembles one, for tests elsewhere in this crate.
 #[cfg(test)]
-pub(crate) fn test_matched_cx(path: &crate::Path) -> Cx {
-    use std::borrow::Cow;
-
-    use crate::OriginPolicy;
-
-    let mut endpoints = Endpoints::default();
-    let endpoint = endpoints.push(Cow::Owned(path.as_str().to_owned()), Endpoint::new(path));
-    let inner = RouterInner {
-        routes: Routes::default(),
-        endpoints,
-        always_layers: Box::new([]),
-        app_context: Arc::new(AppContext::new()),
-        origin: OriginLayer::new(OriginPolicy::new()),
-        trusted_proxies: TrustedProxies::new(),
-        #[cfg(feature = "compression")]
-        compression: crate::Compression::new(),
+pub(crate) fn test_matched_cx(path: &Path) -> Cx {
+    use crate::{
+        Routes, TrustedProxies,
+        arena::{Staged, Tables},
     };
-    Cx::new(Arc::clone(&inner.app_context)).with_many((
-        Arc::new(inner),
-        Matched {
-            endpoint,
-            route: None,
-        },
-    ))
+
+    let served = path.to_matchit_path();
+    let cell = RouterCell::build(Staged::default(), |arena, _, _| {
+        let mut matcher = matchit::Router::new();
+        let endpoint = Endpoint::new(Path::new(arena.alloc_str(&served)));
+        matcher.insert(served.clone(), endpoint).unwrap();
+        Ok(Tables {
+            matcher,
+            always_layers: &[],
+            routes: Routes::default(),
+            context: Arc::new(ContextMap::new()),
+            trusted_proxies: TrustedProxies::new(),
+        })
+    })
+    .unwrap();
+    let cell = Arc::new(cell);
+    // The path pattern matches itself, with each parameter capturing its own
+    // name.
+    let matched: Matched = Yoke::attach_to_cart(Arc::clone(&cell), |router| Match {
+        endpoint: router.at(&served).map(|(endpoint, _)| endpoint),
+        route: None,
+    });
+    Cx::new()
+        .with_shared(Arc::clone(cell.context()))
+        .with(matched)
 }
 
 #[cfg(test)]
@@ -378,21 +424,25 @@ mod tests {
     use std::{
         borrow::Cow,
         future::Future,
-        sync::{Arc, Mutex, OnceLock},
+        sync::{
+            Arc, Mutex, OnceLock,
+            atomic::{AtomicUsize, Ordering},
+        },
     };
 
     use http::{HeaderMap, StatusCode};
-    use topcoat::view::{DynViewPart, HtmlWriter, NodeViewParts, PartsWriter, view};
+    use topcoat::view::{DynViewPart, HtmlWriter, NodeViewParts, PartsWriter, emit, live, view};
     use topcoat_core::{
-        context::{Cx, app_context, request_context},
+        base_url::BaseUrl,
+        context::{Cx, context, iter_context},
         error::Result,
     };
     use topcoat_view::{BoxView, ViewExt, internal::MoveView};
 
     use super::*;
     use crate::{
-        Body, HrefTarget, LayerFn, LayerFuture, LayoutFn, Method, Methods, OriginPolicy, PageFn,
-        Path, RemoteAddr, Route, RouteFn, RouteFuture, Slot, TrailingSlash,
+        Body, HrefTarget, Layer, LayerFn, LayerFuture, LayoutFn, Method, Methods, PageFn, Path,
+        RemoteAddr, Route, RouteFn, RouteFuture, Slot, TrailingSlash, TrustedProxies,
         error::rewrite,
         raw_path_params,
         request::{Bytes, client_ip, method, original_method, original_uri, uri},
@@ -470,11 +520,16 @@ mod tests {
         Box::pin(async move { format!("{:?}", route(cx).id()).into_response(cx) })
     }
 
-    /// Reads a registered app-context greeting and returns it as the body.
+    /// Echoes the path of the route handling the request.
+    fn echo_route_path(cx: &Cx, _body: Body) -> RouteFuture<'_> {
+        Box::pin(async move { route(cx).path().to_string().into_response(cx) })
+    }
+
+    /// Returns the router's greeting as the response body.
     struct Greeting(&'static str);
 
     fn say_greeting(cx: &Cx, _body: Body) -> RouteFuture<'_> {
-        Box::pin(async move { app_context::<Greeting>(cx).0.into_response(cx) })
+        Box::pin(async move { context::<Greeting>(cx).0.into_response(cx) })
     }
 
     /// Reads the registered base URL and returns it as the body.
@@ -493,35 +548,35 @@ mod tests {
 
     fn trace_always<'a>(cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
         Box::pin(async move {
-            app_context::<Arc<Trace>>(cx).lock().unwrap().push("always");
+            context::<Arc<Trace>>(cx).lock().unwrap().push("always");
             next.run(cx, body).await
         })
     }
 
     fn trace_root<'a>(cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
         Box::pin(async move {
-            app_context::<Arc<Trace>>(cx).lock().unwrap().push("root");
+            context::<Arc<Trace>>(cx).lock().unwrap().push("root");
             next.run(cx, body).await
         })
     }
 
     fn trace_admin<'a>(cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
         Box::pin(async move {
-            app_context::<Arc<Trace>>(cx).lock().unwrap().push("admin");
+            context::<Arc<Trace>>(cx).lock().unwrap().push("admin");
             next.run(cx, body).await
         })
     }
 
     fn trace_auth<'a>(cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
         Box::pin(async move {
-            app_context::<Arc<Trace>>(cx).lock().unwrap().push("auth");
+            context::<Arc<Trace>>(cx).lock().unwrap().push("auth");
             next.run(cx, body).await
         })
     }
 
     // Page and layout render functions for the rendering tests.
-    fn render_page(cx: &Cx, _body: Body) -> BoxView<'static> {
-        view! { cx => "page" }.boxed()
+    fn render_page(cx: &Cx, _body: Body) -> BoxView<'_> {
+        view! { "page" }.boxed()
     }
 
     /// A view part that panics when it renders, so the router's panic
@@ -541,14 +596,25 @@ mod tests {
         }
     }
 
-    fn render_panicking_page(cx: &Cx, _body: Body) -> BoxView<'static> {
-        view! { cx => (Panicking) }.boxed()
+    fn render_panicking_page(cx: &Cx, _body: Body) -> BoxView<'_> {
+        view! { (Panicking) }.boxed()
+    }
+
+    /// A region that emits twice, so the second emission is rendered by the
+    /// response body after the handler returned.
+    fn render_live_page(cx: &Cx, _body: Body) -> BoxView<'_> {
+        view! {
+            (live! {
+                emit! { "first" }?;
+                emit! { "second" }
+            })
+        }
+        .boxed()
     }
 
     /// Wraps the child content in `R[ ... ]` so layout nesting is observable.
-    fn layout_root<'a>(cx: &Cx, slot: Slot<'a>) -> BoxView<'a> {
+    fn layout_root<'a>(cx: &'a Cx, slot: Slot<'a>) -> BoxView<'a> {
         view! {
-            cx =>
             "R["
             (slot)
             "]"
@@ -557,9 +623,8 @@ mod tests {
     }
 
     /// Wraps the child content in `A[ ... ]`.
-    fn layout_admin<'a>(cx: &Cx, slot: Slot<'a>) -> BoxView<'a> {
+    fn layout_admin<'a>(cx: &'a Cx, slot: Slot<'a>) -> BoxView<'a> {
         view! {
-            cx =>
             "A["
             (slot)
             "]"
@@ -856,7 +921,7 @@ mod tests {
     /// Echoes the carried value, or `none` when the context holds none.
     fn echo_carried(cx: &Cx, _body: Body) -> RouteFuture<'_> {
         Box::pin(async move {
-            try_request_context::<Carried>(cx)
+            try_context::<Carried>(cx)
                 .map_or("none", |carried| carried.0)
                 .into_response(cx)
         })
@@ -985,7 +1050,7 @@ mod tests {
 
         fn replace(cx: &Cx, _body: Body) -> RouteFuture<'_> {
             Box::pin(async move {
-                assert_eq!(request_context::<Carried>(cx).0, "first");
+                assert_eq!(context::<Carried>(cx).0, "first");
                 Err(rewrite("/inspect", Body::empty())
                     .with(Carried("second"))
                     .into())
@@ -994,8 +1059,8 @@ mod tests {
 
         fn inspect(cx: &Cx, _body: Body) -> RouteFuture<'_> {
             Box::pin(async move {
-                assert_eq!(*request_context::<u32>(cx), 42);
-                request_context::<Carried>(cx).0.into_response(cx)
+                assert_eq!(*context::<u32>(cx), 42);
+                context::<Carried>(cx).0.into_response(cx)
             })
         }
 
@@ -1090,7 +1155,7 @@ mod tests {
                     .handle_with(request(Method::GET, "/carried-again"), (Carried("nested"),))
                     .await;
                 let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-                assert!(try_request_context::<Carried>(cx).is_none());
+                assert!(try_context::<Carried>(cx).is_none());
                 String::from_utf8(body.to_vec()).unwrap().into_response(cx)
             })
         }
@@ -1111,7 +1176,7 @@ mod tests {
 
     #[test]
     fn a_request_outside_a_router_has_no_router() {
-        assert!(try_router(&Cx::default()).is_none());
+        assert!(try_router(&Cx::new()).is_none());
     }
 
     #[test]
@@ -1137,9 +1202,9 @@ mod tests {
 
         fn inspect(cx: &Cx, _body: Body) -> RouteFuture<'_> {
             Box::pin(async move {
-                assert_ne!(*request_context::<CxId>(cx), cx.id());
+                assert_ne!(*context::<CxId>(cx), cx.id());
                 assert_eq!(cached_id(cx), cx.id());
-                assert!(try_request_context::<Carried>(cx).is_none());
+                assert!(try_context::<Carried>(cx).is_none());
                 assert_eq!(identity(cx), crate::request::initial_identity(cx)?);
                 "fresh".into_response(cx)
             })
@@ -1332,7 +1397,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "matched no endpoint")]
     fn endpoint_panics_without_a_match() {
-        let _ = endpoint(&Cx::default());
+        let _ = endpoint(&Cx::new());
     }
 
     #[test]
@@ -1344,6 +1409,21 @@ mod tests {
         let (status, _, body) = send(&router, Method::GET, "/x");
         assert_eq!(status, StatusCode::OK);
         assert_eq!(&body[..], expected.as_bytes());
+    }
+
+    #[test]
+    fn the_matched_route_reports_the_path_it_is_served_at() {
+        let router = RouterBuilder::new()
+            .route(RouteFn::new(
+                Method::GET,
+                path("/(auth)/users/{id}"),
+                echo_route_path,
+            ))
+            .build();
+
+        // The group is not part of the URL, and the parameter keeps its name.
+        let (_, _, body) = send(&router, Method::GET, "/users/7");
+        assert_eq!(&body[..], b"/users/{id}");
     }
 
     #[test]
@@ -1364,7 +1444,7 @@ mod tests {
 
     #[test]
     fn try_accessors_report_no_match() {
-        let cx = Cx::default();
+        let cx = Cx::new();
         assert!(try_endpoint(&cx).is_none());
         assert!(try_route(&cx).is_none());
     }
@@ -1393,56 +1473,6 @@ mod tests {
         let (_, _, body) = send(&router, Method::GET, "/users/7");
         // The endpoint's URL path: groups stripped, params in `{name}` form.
         assert_eq!(&body[..], b"/users/{id}");
-    }
-
-    // -- Router::handle: origin policy --
-
-    #[test]
-    fn untrusted_cross_origin_requests_are_forbidden() {
-        let router = RouterBuilder::new()
-            .route(RouteFn::new(Method::POST, path("/x"), say_posted))
-            .build();
-        let request = http::Request::builder()
-            .method(Method::POST)
-            .uri("/x")
-            .header("sec-fetch-site", "cross-site")
-            .body(Body::empty())
-            .unwrap();
-        let response = block_on(router.handle(request));
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    }
-
-    #[test]
-    fn origin_verification_wraps_unmatched_requests() {
-        // The origin layer runs before the 404 resolves, so an untrusted
-        // cross-origin request learns nothing about which paths exist.
-        let router = RouterBuilder::new()
-            .route(RouteFn::new(Method::POST, path("/x"), say_posted))
-            .build();
-        let request = http::Request::builder()
-            .method(Method::POST)
-            .uri("/missing")
-            .header("sec-fetch-site", "cross-site")
-            .body(Body::empty())
-            .unwrap();
-        let response = block_on(router.handle(request));
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    }
-
-    #[test]
-    fn exempt_paths_skip_origin_verification() {
-        let router = RouterBuilder::new()
-            .route(RouteFn::new(Method::POST, path("/x"), say_posted))
-            .origin_policy(OriginPolicy::new().exempt_paths(["/x"]))
-            .build();
-        let request = http::Request::builder()
-            .method(Method::POST)
-            .uri("/x")
-            .header("sec-fetch-site", "cross-site")
-            .body(Body::empty())
-            .unwrap();
-        let response = block_on(router.handle(request));
-        assert_eq!(response.status(), StatusCode::OK);
     }
 
     // -- Router::handle: client address --
@@ -1486,7 +1516,7 @@ mod tests {
     /// A pathless layer that hands the chain the request without its
     /// forwarding header, as middleware rewriting headers would.
     fn strip_forwarded<'a>(cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
-        let mut parts = request_context::<http::request::Parts>(cx).clone();
+        let mut parts = context::<http::request::Parts>(cx).clone();
         parts.headers.remove("x-forwarded-for");
         let cx = cx.with(parts);
         Box::pin(async move { next.run(&cx, body).await })
@@ -1582,10 +1612,10 @@ mod tests {
     }
 
     #[test]
-    fn app_context_is_available_to_handlers() {
+    fn router_values_are_available_to_handlers() {
         let router = RouterBuilder::new()
             .route(RouteFn::new(Method::GET, path("/hi"), say_greeting))
-            .app_context(Greeting("hello"))
+            .with(Greeting("hello"))
             .build();
         let (status, _, body) = send(&router, Method::GET, "/hi");
         assert_eq!(status, StatusCode::OK);
@@ -1596,7 +1626,7 @@ mod tests {
     fn base_url_is_available_to_handlers() {
         let router = RouterBuilder::new()
             .route(RouteFn::new(Method::GET, path("/x"), say_base_url))
-            .base_url("https://example.com")
+            .with(BaseUrl::new("https://example.com").unwrap())
             .build();
         let (status, _, body) = send(&router, Method::GET, "/x");
         assert_eq!(status, StatusCode::OK);
@@ -1607,7 +1637,7 @@ mod tests {
 
     fn trace_router(builder: RouterBuilder) -> (Router, Arc<Trace>) {
         let trace: Arc<Trace> = Arc::new(Mutex::new(Vec::new()));
-        let router = builder.app_context(trace.clone()).build();
+        let router = builder.with(trace.clone()).build();
         (router, trace)
     }
 
@@ -2072,6 +2102,54 @@ mod tests {
         assert_eq!(&body[..], b"page");
     }
 
+    #[test]
+    fn a_page_keeps_rendering_after_its_router_is_dropped() {
+        let router = RouterBuilder::new()
+            .page(PageFn::new(Method::GET, path("/p"), render_live_page))
+            .layout(LayoutFn::new(path("/"), layout_root))
+            .build();
+
+        let response = block_on(router.handle(request(Method::GET, "/p")));
+        // The body still renders the page inside its layout, and both are
+        // owned by the router.
+        drop(router);
+        let body = block_on(to_bytes(response.into_body(), usize::MAX)).unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("first"), "{body}");
+        assert!(body.contains("second"), "{body}");
+    }
+
+    // -- Router: dropping --
+
+    /// Counts its drops in the shared counter.
+    struct DropGuard(Arc<AtomicUsize>);
+
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn dropping_the_router_drops_the_values_attached_to_its_handlers() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let guard = || DropGuard(Arc::clone(&drops));
+        let router = RouterBuilder::new()
+            .route(RouteFn::new(Method::GET, path("/x"), say_route).with(guard()))
+            .page(PageFn::new(Method::GET, path("/p"), render_page).with(guard()))
+            .layout(LayoutFn::new(path("/"), layout_root).with(guard()))
+            .layer(LayerFn::new(Some(path("/")), pass_through).with(guard()))
+            .build();
+
+        // A served request holds no value once its response is read.
+        send(&router, Method::GET, "/x");
+        send(&router, Method::GET, "/p");
+        assert_eq!(drops.load(Ordering::Relaxed), 0);
+
+        drop(router);
+        assert_eq!(drops.load(Ordering::Relaxed), 4);
+    }
+
     // -- Router::handle: contexts that outlive the handler --
 
     /// Registers the greeting the streaming route reads back.
@@ -2090,7 +2168,7 @@ mod tests {
         Box::pin(async move {
             let handle = cx.clone();
             let events = futures_util::stream::once(async move {
-                Result::<Event>::Ok(Event::new().data(request_context::<Greeting>(&handle).0))
+                Result::<Event>::Ok(Event::new().data(context::<Greeting>(&handle).0))
             });
             Sse::new(events).into_response(cx)
         })
@@ -2109,5 +2187,331 @@ mod tests {
         // still reads the request context through its owned clone.
         let body = block_on(to_bytes(response.into_body(), usize::MAX)).unwrap();
         assert!(body.starts_with(b"data: hello"), "{body:?}");
+    }
+
+    // -- Route context --
+
+    /// A value attached at several levels, so tests can see which levels a
+    /// request reads and in what order.
+    struct Tag(&'static str);
+
+    /// Joins every `Tag` in `cx`, closest first.
+    fn tags(cx: &Cx) -> String {
+        iter_context::<Tag>(cx)
+            .map(|tag| tag.0)
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    fn echo_tags(cx: &Cx, _body: Body) -> RouteFuture<'_> {
+        Box::pin(async move { tags(cx).into_response(cx) })
+    }
+
+    fn render_tags(cx: &Cx, _body: Body) -> BoxView<'_> {
+        let tags = tags(cx);
+        view! { (tags) }.boxed()
+    }
+
+    /// Answers every request with the tags it sees, without running the
+    /// route.
+    fn answer_tags<'a>(cx: &'a Cx, _body: Body, _next: Next<'a>) -> LayerFuture<'a> {
+        Box::pin(async move { tags(cx).into_response(cx) })
+    }
+
+    /// Runs the rest of the chain unchanged.
+    fn pass_through<'a>(cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
+        next.run(cx, body)
+    }
+
+    /// Adds a tag before running the rest of the chain.
+    fn tag_in_layer<'a>(cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
+        Box::pin(async move { next.run(&cx.with(Tag("layer")), body).await })
+    }
+
+    #[test]
+    fn a_route_reads_its_context_before_the_router_values() {
+        let router = RouterBuilder::new()
+            .with(Tag("app"))
+            .route(RouteFn::new(Method::GET, path("/x"), echo_tags).with(Tag("route")))
+            .build();
+
+        let (_, _, body) = send(&router, Method::GET, "/x");
+        assert_eq!(&body[..], b"route,app");
+    }
+
+    #[test]
+    fn a_page_reads_its_own_values_before_those_of_its_layouts() {
+        let router = RouterBuilder::new()
+            .with(Tag("app"))
+            .layout(LayoutFn::new(path("/"), layout_root).with(Tag("root")))
+            .layout(LayoutFn::new(path("/admin"), layout_admin).with(Tag("admin")))
+            .page(PageFn::new(Method::GET, path("/admin/users"), render_tags).with(Tag("page")))
+            .build();
+
+        let (_, _, body) = send(&router, Method::GET, "/admin/users");
+        assert_eq!(&body[..], b"R[A[page,admin,root,app]]");
+    }
+
+    #[test]
+    fn layouts_reach_only_the_pages_they_wrap() {
+        let router = RouterBuilder::new()
+            .layout(LayoutFn::new(path("/admin"), layout_admin).with(Tag("admin")))
+            .page(PageFn::new(Method::GET, path("/about"), render_tags).with(Tag("page")))
+            .build();
+
+        let (_, _, body) = send(&router, Method::GET, "/about");
+        assert_eq!(&body[..], b"page");
+    }
+
+    #[test]
+    fn layer_values_reach_only_the_routes_they_wrap() {
+        let router = RouterBuilder::new()
+            .with(Tag("app"))
+            .layer(LayerFn::new(Some(path("/admin")), pass_through).with(Tag("admin")))
+            .route(RouteFn::new(Method::GET, path("/admin/x"), echo_tags).with(Tag("route")))
+            .route(RouteFn::new(Method::GET, path("/about"), echo_tags).with(Tag("route")))
+            .build();
+
+        assert_eq!(
+            &send(&router, Method::GET, "/admin/x").2[..],
+            b"route,admin,app"
+        );
+        assert_eq!(&send(&router, Method::GET, "/about").2[..], b"route,app");
+    }
+
+    #[test]
+    fn layout_values_shadow_layer_values_and_inner_layers_shadow_outer_ones() {
+        let router = RouterBuilder::new()
+            // Registered inner first, so the order comes from the paths.
+            .layer(LayerFn::new(Some(path("/admin")), pass_through).with(Tag("inner")))
+            .layer(LayerFn::new(Some(path("/")), pass_through).with(Tag("outer")))
+            .layout(LayoutFn::new(path("/"), layout_root).with(Tag("root")))
+            .page(PageFn::new(Method::GET, path("/admin/users"), render_tags).with(Tag("page")))
+            .build();
+
+        let (_, _, body) = send(&router, Method::GET, "/admin/users");
+        assert_eq!(&body[..], b"R[page,root,inner,outer]");
+    }
+
+    #[test]
+    fn layers_read_their_own_values_before_running() {
+        let router = RouterBuilder::new()
+            .layer(LayerFn::new(None::<&Path>, answer_tags).with(Tag("always")))
+            .route(RouteFn::new(Method::GET, path("/x"), say_route).with(Tag("route")))
+            .build();
+
+        assert_eq!(&send(&router, Method::GET, "/x").2[..], b"route,always");
+        // A pathless layer wraps misses too, but no route matched, so none of
+        // its values are in scope.
+        assert_eq!(&send(&router, Method::GET, "/missing").2[..], b"");
+    }
+
+    #[test]
+    fn the_layer_context_is_built_once_per_router() {
+        static BUILDS: AtomicUsize = AtomicUsize::new(0);
+
+        /// Counts how often the router asks for its context.
+        struct Counted(LayerFn);
+
+        impl Layer for Counted {
+            fn path(&self) -> Option<&Path> {
+                self.0.path()
+            }
+
+            fn context(&self) -> ContextMap {
+                BUILDS.fetch_add(1, Ordering::Relaxed);
+                self.0.context()
+            }
+
+            fn handle<'a>(&'a self, cx: &'a Cx, body: Body, next: Next<'a>) -> LayerFuture<'a> {
+                self.0.handle(cx, body, next)
+            }
+        }
+
+        let layer = LayerFn::new(Some(path("/")), pass_through).with(Tag("layer"));
+        let router = RouterBuilder::new()
+            .layer(Counted(layer))
+            .route(RouteFn::new(Method::GET, path("/x"), echo_tags))
+            .route(RouteFn::new(Method::GET, path("/y"), echo_tags))
+            .build();
+        assert_eq!(BUILDS.load(Ordering::Relaxed), 1);
+
+        assert_eq!(&send(&router, Method::GET, "/x").2[..], b"layer");
+        assert_eq!(&send(&router, Method::GET, "/y").2[..], b"layer");
+        assert_eq!(BUILDS.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn values_passed_to_handle_with_shadow_route_values() {
+        let router = RouterBuilder::new()
+            .route(RouteFn::new(Method::GET, path("/x"), echo_tags).with(Tag("route")))
+            .build();
+
+        let response = block_on(router.handle_with(request(Method::GET, "/x"), (Tag("request"),)));
+        let body = block_on(to_bytes(response.into_body(), usize::MAX)).unwrap();
+        assert_eq!(&body[..], b"request,route");
+    }
+
+    #[test]
+    fn a_layer_value_shadows_route_values() {
+        let router = RouterBuilder::new()
+            .layer(LayerFn::new(None::<&Path>, tag_in_layer))
+            .route(RouteFn::new(Method::GET, path("/x"), echo_tags).with(Tag("route")))
+            .build();
+
+        let (_, _, body) = send(&router, Method::GET, "/x");
+        assert_eq!(&body[..], b"layer,route");
+    }
+
+    #[test]
+    fn layers_see_the_context_of_the_matched_route_only() {
+        let router = RouterBuilder::new()
+            .layer(LayerFn::new(None::<&Path>, answer_tags))
+            .route(RouteFn::new(Method::GET, path("/x"), say_route).with(Tag("route")))
+            .build();
+
+        assert_eq!(&send(&router, Method::GET, "/x").2[..], b"route");
+        // No route matched, so no route values are in scope.
+        assert_eq!(&send(&router, Method::GET, "/missing").2[..], b"");
+        assert_eq!(&send(&router, Method::POST, "/x").2[..], b"");
+    }
+
+    #[test]
+    fn a_rewrite_reads_the_context_of_its_target() {
+        let router = RouterBuilder::new()
+            .route(RouteFn::new(Method::GET, path("/old"), rewrite_to_x).with(Tag("old")))
+            .route(RouteFn::new(Method::GET, path("/x"), echo_tags).with(Tag("x")))
+            .build();
+
+        let (_, _, body) = send(&router, Method::GET, "/old");
+        assert_eq!(&body[..], b"x");
+    }
+
+    #[test]
+    fn the_route_context_is_built_once_per_router() {
+        static BUILDS: AtomicUsize = AtomicUsize::new(0);
+
+        /// Counts how often the router asks for its context.
+        struct Counted(RouteFn);
+
+        impl Route for Counted {
+            fn id(&self) -> RouteId {
+                self.0.id()
+            }
+
+            fn methods(&self) -> Methods<'_> {
+                self.0.methods()
+            }
+
+            fn path(&self) -> &Path {
+                Route::path(&self.0)
+            }
+
+            fn context(&self) -> ContextMap {
+                BUILDS.fetch_add(1, Ordering::Relaxed);
+                self.0.context()
+            }
+
+            fn handle<'cx>(&'cx self, cx: &'cx Cx, body: Body) -> RouteFuture<'cx> {
+                self.0.handle(cx, body)
+            }
+        }
+
+        let route = RouteFn::new(Method::GET, path("/x"), echo_tags).with(Tag("route"));
+        let router = RouterBuilder::new().route(Counted(route)).build();
+        assert_eq!(BUILDS.load(Ordering::Relaxed), 1);
+
+        for _ in 0..2 {
+            assert_eq!(&send(&router, Method::GET, "/x").2[..], b"route");
+        }
+        assert_eq!(BUILDS.load(Ordering::Relaxed), 1);
+    }
+
+    // -- Router::routes --
+
+    /// Lists every registered route as `METHODS path`, sorted, with `*` for
+    /// an any-method route.
+    fn listed(router: &Router) -> Vec<String> {
+        let mut listed: Vec<String> = router
+            .routes()
+            .map(|route| {
+                let methods = match route.methods() {
+                    Methods::Any => "*".to_owned(),
+                    Methods::Only(methods) => methods
+                        .iter()
+                        .map(Method::as_str)
+                        .collect::<Vec<_>>()
+                        .join("+"),
+                };
+                format!("{methods} {}", route.path())
+            })
+            .collect();
+        listed.sort();
+        listed
+    }
+
+    #[test]
+    fn routes_lists_every_registered_route_and_page() {
+        let router = RouterBuilder::new()
+            .route(RouteFn::new(Method::POST, path("/users"), say_posted))
+            .route(RouteFn::new(Methods::Any, path("/hook"), say_route))
+            .page(PageFn::new(Method::GET, path("/about"), render_page))
+            .build();
+
+        assert_eq!(listed(&router), ["* /hook", "GET /about", "POST /users"]);
+    }
+
+    #[test]
+    fn routes_reports_the_served_path_without_group_segments() {
+        let router = RouterBuilder::new()
+            .route(RouteFn::new(
+                Method::GET,
+                path("/(auth)/users/{id}"),
+                say_route,
+            ))
+            .build();
+
+        assert_eq!(listed(&router), ["GET /users/{id}"]);
+    }
+
+    #[test]
+    fn routes_skips_the_trailing_slash_forms_the_router_adds() {
+        for policy in [
+            TrailingSlash::Redirect,
+            TrailingSlash::Serve,
+            TrailingSlash::Strict,
+        ] {
+            let router = RouterBuilder::new()
+                .trailing_slash(policy)
+                .route(RouteFn::new(Method::GET, path("/users"), say_route))
+                .build();
+
+            assert_eq!(listed(&router), ["GET /users"], "{policy:?}");
+        }
+    }
+
+    #[test]
+    fn a_registered_route_holds_the_values_of_its_layers_and_itself() {
+        let router = RouterBuilder::new()
+            .with(Tag("app"))
+            .layer(LayerFn::new(Some(path("/")), pass_through).with(Tag("root")))
+            .layer(LayerFn::new(Some(path("/admin")), pass_through).with(Tag("admin")))
+            .route(RouteFn::new(Method::GET, path("/admin/users"), say_route).with(Tag("route")))
+            .route(RouteFn::new(Method::GET, path("/about"), say_route))
+            .build();
+
+        let tags_at = |served: &str| -> Vec<&str> {
+            let route = router
+                .routes()
+                .find(|route| route.path().as_str() == served)
+                .unwrap();
+            route.context().iter::<Tag>().map(|tag| tag.0).collect()
+        };
+
+        // Closest first, and without the router's own values.
+        assert_eq!(tags_at("/admin/users"), ["route", "admin", "root"]);
+        assert_eq!(tags_at("/about"), ["root"]);
+        let app: Vec<_> = router.context().iter::<Tag>().map(|tag| tag.0).collect();
+        assert_eq!(app, ["app"]);
     }
 }

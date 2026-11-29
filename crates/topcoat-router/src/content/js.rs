@@ -19,11 +19,12 @@ use crate::{
 /// // src/app.rs
 /// use topcoat::{
 ///     Result,
+///     context::Cx,
 ///     router::{content::Js, route},
 /// };
 ///
 /// #[route(GET "./app.js")]
-/// async fn app_js() -> Result<Js<&'static str>> {
+/// async fn app_js(cx: &Cx) -> Result<Js<&'static str>> {
 ///     Ok(Js("export const ready = true;"))
 /// }
 /// ```
@@ -63,7 +64,7 @@ mod tests {
     #[tokio::test]
     async fn into_response_sets_javascript_content_type() {
         let response = Js("export const a = 1;")
-            .into_response(&Cx::default())
+            .into_response(&Cx::new())
             .expect("response builds");
 
         assert_eq!(

@@ -1,5 +1,5 @@
 use quote::quote;
-use topcoat_core_grammar::testing::assert_deterministic;
+use topcoat_core_grammar::common::testing::assert_deterministic;
 use topcoat_router_grammar::{
     layer::Layer, layout::Layout, module_param::ModuleParam, not_found::NotFound, page::Page,
     path_param::PathParam, query_params::QueryParams, route::Route, segment::Segment,
@@ -13,6 +13,8 @@ fn page() {
         quote! { "/posts/{post_id}" },
         quote! { [GET, POST] "/either" },
         quote! { * "/anything" },
+        quote! { with(Head::new()) },
+        quote! { POST "/posts/{post_id}", with(Head::new()), with(OpenApi::new()), },
     ];
     for attr in attrs {
         assert_deterministic(|| {
@@ -34,6 +36,7 @@ fn route() {
         quote! { POST },
         quote! { GET "./health" },
         quote! { [GET, POST] "/multi" },
+        quote! { GET "./report.csv", with(Export::skip()) },
     ];
     for attr in attrs {
         assert_deterministic(|| {
@@ -51,7 +54,12 @@ fn route() {
 
 #[test]
 fn layout() {
-    for attr in [quote! {}, quote! { "./admin" }] {
+    let attrs = [
+        quote! {},
+        quote! { "./admin" },
+        quote! { "/admin", with(Head::new()) },
+    ];
+    for attr in attrs {
         assert_deterministic(|| {
             Layout::parse(
                 attr.clone(),
@@ -67,7 +75,12 @@ fn layout() {
 
 #[test]
 fn layer() {
-    for attr in [quote! {}, quote! { "./v1" }] {
+    let attrs = [
+        quote! {},
+        quote! { "./v1" },
+        quote! { "/api", with(OriginPolicy::dangerous_disable()) },
+    ];
+    for attr in attrs {
         assert_deterministic(|| {
             Layer::parse(
                 attr.clone(),
@@ -89,15 +102,15 @@ fn not_found() {
 
 #[test]
 fn segment() {
-    assert_deterministic(|| syn::parse_str::<Segment>(r#"rename = "documentation""#));
-    assert_deterministic(|| syn::parse_str::<Segment>("kind = Group"));
+    assert_deterministic(|| syn::parse_str::<Segment>(r#"rename: "documentation""#));
+    assert_deterministic(|| syn::parse_str::<Segment>("kind: Group"));
 }
 
 #[test]
 fn path_param() {
     let inputs = [
         "slug",
-        "pub post_id: u64, error = bad_request",
+        "pub post_id: u64 else bad_request",
         "*rest",
         "*numbers: u32",
     ];
@@ -108,7 +121,7 @@ fn path_param() {
 
 #[test]
 fn module_param() {
-    assert_deterministic(|| syn::parse_str::<ModuleParam>("post_id: u32, error = not_found"));
+    assert_deterministic(|| syn::parse_str::<ModuleParam>("post_id: u32 else not_found"));
 }
 
 #[test]

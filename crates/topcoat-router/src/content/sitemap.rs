@@ -19,9 +19,9 @@ use crate::{
 /// return it from a route serving `/sitemap.xml`. The response is sent with
 /// `Content-Type: application/xml`.
 ///
-/// An entry holding a root-relative path is resolved against the base URL
-/// registered on the router with `.base_url(...)`, because the sitemap
-/// format requires absolute URLs. An entry that is already an absolute
+/// An entry holding a root-relative path is resolved against the
+/// [`BaseUrl`](topcoat_core::base_url::BaseUrl) in the context, because the
+/// sitemap format requires absolute URLs. An entry that is already an absolute
 /// `http` or `https` URL is used as is.
 ///
 /// # Panics
@@ -35,6 +35,7 @@ use crate::{
 /// // src/app.rs
 /// use topcoat::{
 ///     Result,
+///     context::Cx,
 ///     router::{
 ///         content::sitemap::{ChangeFrequency, Sitemap, SitemapUrl},
 ///         route,
@@ -42,7 +43,7 @@ use crate::{
 /// };
 ///
 /// #[route(GET "./sitemap.xml")]
-/// async fn sitemap() -> Result<Sitemap> {
+/// async fn sitemap(cx: &Cx) -> Result<Sitemap> {
 ///     Ok(Sitemap::new()
 ///         .url("/")
 ///         .url(SitemapUrl::new("/about").change_frequency(ChangeFrequency::Monthly)))
@@ -297,16 +298,14 @@ fn is_absolute(location: &str) -> bool {
 mod tests {
     use std::time::Duration;
 
-    use topcoat_core::{base_url::BaseUrl, context::CxTestBuilder};
+    use topcoat_core::{base_url::BaseUrl, context::Cx};
 
     use super::*;
     use crate::to_bytes;
 
     /// Builds a `Cx` with `https://example.com` registered as the base URL.
     fn cx() -> Cx {
-        CxTestBuilder::new()
-            .app_context(BaseUrl::new("https://example.com").expect("a valid base URL"))
-            .build()
+        Cx::new().with(BaseUrl::new("https://example.com").expect("a valid base URL"))
     }
 
     #[test]
@@ -389,7 +388,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "attempted to access the base URL")]
     fn a_relative_location_without_a_base_url_panics() {
-        let _ = Sitemap::new().url("/").serialize(&Cx::default());
+        let _ = Sitemap::new().url("/").serialize(&Cx::new());
     }
 
     #[tokio::test]

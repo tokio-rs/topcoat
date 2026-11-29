@@ -20,8 +20,9 @@ use crate::context::Cx;
 /// Argument hashes must include every part of the value that affects the result.
 /// Distinct values with identical hashes share an entry.
 ///
-/// Each entry can hold results for different request context bindings. A lookup
-/// reuses a result only if its observed bindings match the caller's scope.
+/// An entry can store several results for different context values. Reuse
+/// requires that the caller can still read the same registered values that
+/// produced the result.
 #[derive(Default)]
 #[doc(hidden)]
 pub struct MemoizeCache {
@@ -69,16 +70,16 @@ impl MemoizeCache {
             .expect("entries of distinct types collided on a 128 bit memoize hash")
     }
 
-    /// Runs `f(cx, params)` at most once per `(F, key)` and set of observed context bindings,
-    /// returning a reference to the cached result. `key` is the borrowed lookup key (e.g.
-    /// `(&str,)`); `params` is what gets passed to `f` on a miss.
+    /// Returns a cached result for `f`, or calls `f(cx, params)` to compute it.
+    /// The cache uses `(F, key)` and the context reads to identify a result.
+    /// `key` borrows the arguments, for example `(&str,)`. `params` supplies
+    /// the arguments passed to `f` when it must run.
     ///
-    /// The body runs with its request context reads tracked. A cached result is reused only
-    /// by callers whose scope still resolves every read the body made to the binding it
-    /// observed; a caller whose scope disagrees (a value shadowed or added via `Cx::with`)
-    /// computes its own variant. Bindings the body registers itself are not dependencies.
-    /// A reused or freshly computed variant replays its reads into an enclosing tracked
-    /// call, so nested memoized calls propagate their dependencies outward.
+    /// Reads are tracked while `f` runs. A caller can reuse the result only
+    /// if its context still has the same bindings for those reads. Otherwise,
+    /// it computes another result. Values added by `f` itself do not count
+    /// as dependencies. Both new and reused results pass their saved reads
+    /// to the enclosing tracker, so a calling function depends on them too.
     pub fn memoize<'a, K, P, V, F>(&'a self, cx: &'a Cx, key: K, params: P, f: F) -> &'a V
     where
         K: Hash,
@@ -167,7 +168,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::context::{request_context, try_request_context};
+    use crate::context::{context, try_context};
 
     struct Setting(i32);
     struct Unrelated;
@@ -181,7 +182,7 @@ mod tests {
     #[test]
     fn sync_same_key_runs_body_once() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = move |_: Cx, (x, y): (i32, i32)| {
             n.fetch_add(1, Ordering::SeqCst);
@@ -199,7 +200,7 @@ mod tests {
     #[test]
     fn sync_different_keys_run_body_per_key() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = move |_: Cx, (x, y): (i32, i32)| {
             n.fetch_add(1, Ordering::SeqCst);
@@ -216,7 +217,7 @@ mod tests {
     #[test]
     fn sync_different_functions_dont_collide() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n1 = counter();
         let n2 = counter();
         let f1 = move |_: Cx, (x,): (i32,)| {
@@ -240,7 +241,7 @@ mod tests {
     #[test]
     fn sync_borrowed_str_key_dedupes_by_value() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = move |_: Cx, (s,): (&str,)| {
             n.fetch_add(1, Ordering::SeqCst);
@@ -265,7 +266,7 @@ mod tests {
         struct Token(u32);
 
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = move |_: Cx, (t,): (&Token,)| {
             n.fetch_add(1, Ordering::SeqCst);
@@ -283,7 +284,7 @@ mod tests {
     #[test]
     fn sync_zero_arity_key() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = move |_: Cx, (): ()| {
             n.fetch_add(1, Ordering::SeqCst);
@@ -301,7 +302,7 @@ mod tests {
     #[test]
     fn sync_panicked_initializer_can_retry() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = move |_: Cx, (): ()| {
             assert_ne!(n.fetch_add(1, Ordering::SeqCst), 0, "first attempt");
@@ -319,8 +320,8 @@ mod tests {
     #[test]
     fn get_observes_memoized_value() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
-        let f = move |cx: Cx, (x,): (i32,)| x * request_context::<Setting>(&cx).0;
+        let cx = Cx::new();
+        let f = move |cx: Cx, (x,): (i32,)| x * context::<Setting>(&cx).0;
 
         let cx = cx.with(Setting(2));
         assert_eq!(cache.get::<_, i32, _>(&cx, f, (&3i32,)), None);
@@ -336,12 +337,12 @@ mod tests {
     #[test]
     fn sync_shadowed_read_computes_a_new_variant() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default().with(Setting(1));
+        let cx = Cx::new().with(Setting(1));
         let shadowed = cx.with(Setting(2));
         let n = counter();
         let f = move |cx: Cx, (): ()| {
             n.fetch_add(1, Ordering::SeqCst);
-            request_context::<Setting>(&cx).0
+            context::<Setting>(&cx).0
         };
 
         let original = cache.memoize(&cx, (), (), f);
@@ -356,12 +357,12 @@ mod tests {
     #[test]
     fn sync_registering_an_absent_read_computes_a_new_variant() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let extended = cx.with(Setting(5));
         let n = counter();
         let f = move |cx: Cx, (): ()| {
             n.fetch_add(1, Ordering::SeqCst);
-            try_request_context::<Setting>(&cx).map_or(-1, |setting| setting.0)
+            try_context::<Setting>(&cx).map_or(-1, |setting| setting.0)
         };
 
         assert_eq!(*cache.memoize(&cx, (), (), f), -1);
@@ -373,11 +374,11 @@ mod tests {
     #[test]
     fn sync_unread_bindings_share_the_variant() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default().with(Setting(1));
+        let cx = Cx::new().with(Setting(1));
         let n = counter();
         let f = move |cx: Cx, (): ()| {
             n.fetch_add(1, Ordering::SeqCst);
-            request_context::<Setting>(&cx).0
+            context::<Setting>(&cx).0
         };
 
         assert_eq!(*cache.memoize(&cx, (), (), f), 1);
@@ -388,7 +389,7 @@ mod tests {
     #[test]
     fn sync_pure_body_shares_the_variant_across_scopes() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default().with(Setting(1));
+        let cx = Cx::new().with(Setting(1));
         let n = counter();
         let f = move |_: Cx, (): ()| {
             n.fetch_add(1, Ordering::SeqCst);
@@ -407,14 +408,14 @@ mod tests {
         let n_inner = counter();
         let inner = move |cx: Cx, (): ()| {
             n_inner.fetch_add(1, Ordering::SeqCst);
-            request_context::<Setting>(&cx).0
+            context::<Setting>(&cx).0
         };
         let outer = move |cx: Cx, (): ()| {
             n_outer.fetch_add(1, Ordering::SeqCst);
             *cache.memoize(&cx, (), (), inner) * 10
         };
 
-        let cx = Cx::default().with(Setting(1));
+        let cx = Cx::new().with(Setting(1));
         assert_eq!(*cache.memoize(&cx, (), (), outer), 10);
         // The outer body never reads `Setting` itself, but depends on it
         // through the nested call, so shadowing must recompute both.
@@ -427,13 +428,13 @@ mod tests {
     fn sync_nested_hit_propagates_reads() {
         let cache: &'static MemoizeCache = Box::leak(Box::new(MemoizeCache::new()));
         let n_outer = counter();
-        let inner = move |cx: Cx, (): ()| request_context::<Setting>(&cx).0;
+        let inner = move |cx: Cx, (): ()| context::<Setting>(&cx).0;
         let outer = move |cx: Cx, (): ()| {
             n_outer.fetch_add(1, Ordering::SeqCst);
             *cache.memoize(&cx, (), (), inner) * 10
         };
 
-        let cx = Cx::default().with(Setting(1));
+        let cx = Cx::new().with(Setting(1));
         // Compute the inner value up front, so the outer body's nested call
         // is a cache hit whose stored reads must still be replayed.
         cache.memoize(&cx, (), (), inner);
@@ -446,14 +447,14 @@ mod tests {
     fn sync_nested_internal_scope_is_not_a_dependency() {
         let cache: &'static MemoizeCache = Box::leak(Box::new(MemoizeCache::new()));
         let n_outer = counter();
-        let inner = move |cx: Cx, (): ()| request_context::<Setting>(&cx).0;
+        let inner = move |cx: Cx, (): ()| context::<Setting>(&cx).0;
         let outer = move |cx: Cx, (): ()| {
             n_outer.fetch_add(1, Ordering::SeqCst);
             let scoped = cx.with(Setting(7));
             *cache.memoize(&scoped, (), (), inner)
         };
 
-        let cx = Cx::default();
+        let cx = Cx::new();
         assert_eq!(*cache.memoize(&cx, (), (), outer), 7);
         // The nested call depends on `Setting`, but through a binding the
         // outer body created itself, so callers shadowing the type still
@@ -465,12 +466,12 @@ mod tests {
     #[test]
     fn sync_internal_binding_is_not_a_dependency() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = move |cx: Cx, (): ()| {
             n.fetch_add(1, Ordering::SeqCst);
             let scoped = cx.with(Setting(7));
-            request_context::<Setting>(&scoped).0
+            context::<Setting>(&scoped).0
         };
 
         assert_eq!(*cache.memoize(&cx, (), (), f), 7);
@@ -483,7 +484,7 @@ mod tests {
     #[tokio::test]
     async fn async_concurrent_same_key_runs_body_once() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = async move |_: Cx, (x, y): (i32, i32)| {
             n.fetch_add(1, Ordering::SeqCst);
@@ -504,7 +505,7 @@ mod tests {
     #[tokio::test]
     async fn async_different_keys_run_body_per_key() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = async move |_: Cx, (x, y): (i32, i32)| {
             n.fetch_add(1, Ordering::SeqCst);
@@ -521,12 +522,12 @@ mod tests {
     #[tokio::test]
     async fn async_shadowed_read_computes_a_new_variant() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default().with(Setting(1));
+        let cx = Cx::new().with(Setting(1));
         let n = counter();
         let f = async move |cx: Cx, (): ()| {
             n.fetch_add(1, Ordering::SeqCst);
             tokio::task::yield_now().await;
-            request_context::<Setting>(&cx).0
+            context::<Setting>(&cx).0
         };
 
         let shadowed = cx.with(Setting(2));
@@ -540,13 +541,13 @@ mod tests {
     async fn async_nested_hit_propagates_reads() {
         let cache: &'static MemoizeCache = Box::leak(Box::new(MemoizeCache::new()));
         let n_outer = counter();
-        let inner = async move |cx: Cx, (): ()| request_context::<Setting>(&cx).0;
+        let inner = async move |cx: Cx, (): ()| context::<Setting>(&cx).0;
         let outer = async move |cx: Cx, (): ()| {
             n_outer.fetch_add(1, Ordering::SeqCst);
             *cache.memoize_async(&cx, (), (), inner).await * 10
         };
 
-        let cx = Cx::default().with(Setting(1));
+        let cx = Cx::new().with(Setting(1));
         // Compute the inner value up front, so the outer body's nested call
         // is a cache hit whose stored reads must still be replayed.
         cache.memoize_async(&cx, (), (), inner).await;
@@ -563,7 +564,7 @@ mod tests {
     #[tokio::test]
     async fn async_cancelled_initializer_can_retry() {
         let cache = MemoizeCache::new();
-        let cx = Cx::default();
+        let cx = Cx::new();
         let n = counter();
         let f = async move |_: Cx, (): ()| {
             if n.fetch_add(1, Ordering::SeqCst) == 0 {

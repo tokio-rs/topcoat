@@ -4,7 +4,7 @@ use syn::{
     DeriveInput,
     parse::{Parse, ParseStream},
 };
-use topcoat_core_grammar::paths::{
+use topcoat_core_grammar::common::paths::{
     topcoat_context, topcoat_context_macro, topcoat_router, topcoat_serde,
 };
 
@@ -23,6 +23,13 @@ impl Parse for QueryParamsAttr {
                 Some(input.parse()?)
             },
         })
+    }
+}
+
+#[cfg(feature = "pretty")]
+impl topcoat_core_grammar::common::pretty::PrettyPrint for QueryParamsAttr {
+    fn pretty_print(&self, printer: &mut topcoat_core_grammar::common::pretty::Printer<'_>) {
+        self.error.pretty_print(printer);
     }
 }
 
@@ -64,8 +71,8 @@ impl ToTokens for QueryParams {
 
         let (error_ty, map_err) = match &self.0.error {
             Some(error) => (
-                error.ty(),
-                error.map_err(quote! {
+                error.response.ty(),
+                error.response.map_err(quote! {
                     |error| #topcoat_router::error::bad_request_at(
                         error.path(),
                         format!("invalid query value: {}", error.inner()),

@@ -2,19 +2,20 @@ use std::{
     future::poll_fn,
     io,
     pin::{Pin, pin},
+    sync::Arc,
     task::Poll,
 };
 
 use tokio::sync::oneshot;
 use topcoat::{
     Result,
-    context::{Cx, CxTestBuilder},
+    context::{ContextMap, Cx},
     view::{SuspenseMode, View, ViewFirst, ViewSwap, component, emit, live, suspense, view},
 };
 
 /// Renders the label the channel delivers, or fails with its error.
 #[component]
-async fn slow(rx: oneshot::Receiver<Result<&'static str>>) -> Result<impl View> {
+async fn slow(cx: &Cx, rx: oneshot::Receiver<Result<&'static str>>) -> Result<impl View> {
     let label = rx.await.unwrap()?;
     Ok(view! { <i>(label)</i> })
 }
@@ -34,7 +35,6 @@ async fn poll_first_once<V: View>(view: &mut Pin<&mut V>) -> Poll<Result<ViewFir
 async fn streams_fallback(cx: &Cx, mode: Option<SuspenseMode>) -> bool {
     let (_tx, rx) = oneshot::channel();
     let mut view = pin!(view! {
-        cx =>
         suspense(
             fallback: view! { <p>"loading"</p> },
             mode: mode,
@@ -58,10 +58,9 @@ async fn next_swap<V: View>(view: &mut Pin<&mut V>) -> Result<Option<ViewSwap>> 
 
 #[tokio::test]
 async fn suspense_shows_the_fallback_until_the_child_is_ready() {
-    let cx = &Cx::default();
+    let cx = &Cx::new();
     let (tx, rx) = oneshot::channel();
     let mut view = pin!(view! {
-        cx =>
         suspense(
             fallback: view! { <p>"loading"</p> },
             (view! { <b>"prefix"</b> })
@@ -83,9 +82,8 @@ async fn suspense_shows_the_fallback_until_the_child_is_ready() {
 
 #[tokio::test]
 async fn suspense_renders_a_ready_child_in_place() {
-    let cx = &Cx::default();
+    let cx = &Cx::new();
     let mut view = pin!(view! {
-        cx =>
         suspense(
             fallback: view! { <p>"loading"</p> },
             <p>"content"</p>
@@ -102,9 +100,8 @@ async fn suspense_renders_a_ready_child_in_place() {
 
 #[tokio::test]
 async fn suspense_forwards_a_ready_childs_swaps() {
-    let cx = &Cx::default();
+    let cx = &Cx::new();
     let mut view = pin!(view! {
-        cx =>
         suspense(
             fallback: view! { <p>"loading"</p> },
             (live! {
@@ -131,10 +128,9 @@ async fn suspense_forwards_a_ready_childs_swaps() {
 
 #[tokio::test]
 async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
-    let cx = &Cx::default();
+    let cx = &Cx::new();
     let (tx, rx) = oneshot::channel::<()>();
     let mut view = pin!(view! {
-        cx =>
         suspense(
             fallback: view! { <p>"loading"</p> },
             (live! {
@@ -174,10 +170,9 @@ async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
 
 #[tokio::test]
 async fn suspense_propagates_a_child_error() {
-    let cx = &Cx::default();
+    let cx = &Cx::new();
     let (tx, rx) = oneshot::channel();
     let mut view = pin!(view! {
-        cx =>
         suspense(
             fallback: view! { <p>"loading"</p> },
             slow(rx: rx)
@@ -193,15 +188,14 @@ async fn suspense_propagates_a_child_error() {
 
 #[tokio::test]
 async fn suspense_streams_by_default() {
-    assert!(streams_fallback(&Cx::default(), None).await);
+    assert!(streams_fallback(&Cx::new(), None).await);
 }
 
 #[tokio::test]
 async fn waiting_suspense_holds_its_first_content_until_the_child_is_ready() {
-    let cx = &Cx::default();
+    let cx = &Cx::new();
     let (tx, rx) = oneshot::channel();
     let mut view = pin!(view! {
-        cx =>
         suspense(
             fallback: view! { <p>"loading"</p> },
             mode: SuspenseMode::Wait,
@@ -221,10 +215,9 @@ async fn waiting_suspense_holds_its_first_content_until_the_child_is_ready() {
 
 #[tokio::test]
 async fn waiting_suspense_forwards_a_live_childs_swaps() {
-    let cx = &Cx::default();
+    let cx = &Cx::new();
     let (tx, rx) = oneshot::channel::<()>();
     let mut view = pin!(view! {
-        cx =>
         suspense(
             fallback: view! { <p>"loading"</p> },
             mode: SuspenseMode::Wait,
@@ -256,10 +249,9 @@ async fn waiting_suspense_forwards_a_live_childs_swaps() {
 
 #[tokio::test]
 async fn waiting_suspense_propagates_a_child_error() {
-    let cx = &Cx::default();
+    let cx = &Cx::new();
     let (tx, rx) = oneshot::channel();
     let mut view = pin!(view! {
-        cx =>
         suspense(
             fallback: view! { <p>"loading"</p> },
             mode: SuspenseMode::Wait,
@@ -275,31 +267,26 @@ async fn waiting_suspense_propagates_a_child_error() {
 }
 
 #[tokio::test]
-async fn suspense_takes_its_mode_from_the_request_context() {
-    let cx = &Cx::default().with(SuspenseMode::Wait);
-    assert!(!streams_fallback(cx, None).await);
-}
-
-#[tokio::test]
-async fn an_explicit_mode_overrides_the_request_context() {
-    let cx = &Cx::default().with(SuspenseMode::Wait);
+async fn an_explicit_mode_overrides_the_context() {
+    let cx = &Cx::new().with(SuspenseMode::Wait);
     assert!(streams_fallback(cx, Some(SuspenseMode::Stream)).await);
 
-    let cx = &Cx::default().with(SuspenseMode::Stream);
+    let cx = &Cx::new().with(SuspenseMode::Stream);
     assert!(!streams_fallback(cx, Some(SuspenseMode::Wait)).await);
 }
 
 #[tokio::test]
-async fn suspense_takes_its_mode_from_the_app_context() {
-    let cx = &CxTestBuilder::new().app_context(SuspenseMode::Wait).build();
+async fn suspense_takes_its_mode_from_the_context() {
+    let cx = &Cx::new().with(SuspenseMode::Wait);
     assert!(!streams_fallback(cx, None).await);
 }
 
 #[tokio::test]
-async fn the_request_context_mode_overrides_the_app_context() {
-    let cx = &CxTestBuilder::new()
-        .app_context(SuspenseMode::Wait)
-        .request_context(SuspenseMode::Stream)
-        .build();
+async fn a_scoped_mode_overrides_the_router_mode() {
+    let mut router = ContextMap::new();
+    router.insert(SuspenseMode::Wait);
+    let cx = &Cx::new()
+        .with_shared(Arc::new(router))
+        .with(SuspenseMode::Stream);
     assert!(streams_fallback(cx, None).await);
 }

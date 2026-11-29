@@ -13,9 +13,10 @@ use syn::{
     spanned::Spanned,
     visit_mut::{self, VisitMut},
 };
-use topcoat_core_grammar::paths::{topcoat_context, topcoat_view, topcoat_view_macro};
-
-use crate::component::{ComponentAttr, ComponentItem};
+use topcoat_core_grammar::common::{
+    SignatureExt,
+    paths::{topcoat_context, topcoat_view, topcoat_view_macro},
+};
 
 /// A parsed `#[component] async fn ...`. Expands into:
 ///
@@ -25,7 +26,8 @@ use crate::component::{ComponentAttr, ComponentItem};
 ///   types are lifted into generic type parameters of the props struct.
 /// - a zero-sized marker struct named after the function, carrying the function's doc comments,
 ///   that implements [`topcoat::view::Component`] with a `render` method calling the original
-///   function body.
+///   function body. The marker is a type but not a value, so parameters and local variables can
+///   share its name.
 ///
 /// [`Props`]: derive.Props.html
 /// [`topcoat::view::Component`]: trait.Component.html
@@ -53,6 +55,17 @@ impl Component {
 impl ToTokens for Component {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let mut item = self.item.item().clone();
+        // The `#[default]` and `#[into]` helper attributes are only meaningful to
+        // the `Props` derive, which sees them on the generated struct's fields.
+        // They are not valid on the re-emitted function's parameters, so strip
+        // them here to avoid a "cannot find attribute" error.
+        for arg in &mut item.sig.inputs {
+            if let FnArg::Typed(pat_type) = arg {
+                pat_type.attrs.clear();
+            }
+        }
+        item.sig.allow_unused_cx();
+
         let mut generics = item.sig.generics.clone();
         let vis = &item.vis;
         let ident = &item.sig.ident;
@@ -65,21 +78,6 @@ impl ToTokens for Component {
         let attrs = item.attrs;
         // Callers use named props, not this helper's positional arguments.
         item.attrs = vec![parse_quote!(#[allow(clippy::unused_async, clippy::too_many_arguments)])];
-        // The implicit `__cx` context parameter carries what `view!` bodies
-        // read: the request context.
-        item.sig.generics.params.insert(0, parse_quote! { '__a });
-        item.sig
-            .inputs
-            .insert(0, parse_quote! { __cx: &'__a #topcoat_context::Cx });
-        // The `#[default]` and `#[into]` helper attributes are only meaningful to
-        // the `Props` derive, which sees them on the generated struct's fields.
-        // They are not valid on the re-emitted function's parameters, so strip
-        // them here to avoid a "cannot find attribute" error.
-        for arg in &mut item.sig.inputs {
-            if let FnArg::Typed(pat_type) = arg {
-                pat_type.attrs.clear();
-            }
-        }
 
         // A component's borrows all live for the request: the context and
         // every reference parameter arrive together, and the returned view
@@ -91,6 +89,9 @@ impl ToTokens for Component {
         signature_lifetimes.visit_return_type_mut(&mut item.sig.output);
         for input in &mut item.sig.inputs {
             signature_lifetimes.visit_fn_arg_mut(input);
+        }
+        if signature_lifetimes.used {
+            item.sig.generics.params.insert(0, parse_quote! { '__a });
         }
         let ReturnType::Type(_, return_ty) = &item.sig.output else {
             unreachable!("validated in Parse");
@@ -105,27 +106,20 @@ impl ToTokens for Component {
             params: Vec::new(),
         };
 
-        for input in &self.item.item().sig.inputs {
-            let FnArg::Typed(pat_type) = input else {
-                unreachable!("validated in Parse");
-            };
+        for pat_type in self.item.item().sig.params() {
             let Pat::Ident(pi) = &*pat_type.pat else {
                 unreachable!("validated in Parse");
             };
-            if pi.ident == "cx" {
-                args.push(quote! { cx });
-            } else {
-                let mut ty = (*pat_type.ty).clone();
-                field_lifetimes.visit_type_mut(&mut ty);
-                impl_traits_visitor.prefix = pi.ident.unraw().to_string().to_pascal_case();
-                impl_traits_visitor.count = 0;
-                impl_traits_visitor.visit_type_mut(&mut ty);
+            let mut ty = (*pat_type.ty).clone();
+            field_lifetimes.visit_type_mut(&mut ty);
+            impl_traits_visitor.prefix = pi.ident.unraw().to_string().to_pascal_case();
+            impl_traits_visitor.count = 0;
+            impl_traits_visitor.visit_type_mut(&mut ty);
 
-                let attrs = &pat_type.attrs;
-                let field_ident = &pi.ident;
-                fields.push(quote! { #(#attrs)* #vis #field_ident: #ty });
-                args.push(quote! { props.#field_ident });
-            }
+            let attrs = &pat_type.attrs;
+            let field_ident = &pi.ident;
+            fields.push(quote! { #(#attrs)* #vis #field_ident: #ty });
+            args.push(quote! { props.#field_ident });
         }
 
         if field_lifetimes.used {
@@ -183,22 +177,16 @@ impl ToTokens for Component {
             })
             .collect::<Vec<_>>();
 
-        // A type parameter must appear in the body, so generic markers carry
-        // a `PhantomData` field. Markers with no such parameters are emitted
-        // as unit structs, which makes the marker's bare name a value
-        // (`combobox_content`) rather than a tuple-struct constructor, letting
-        // callers pass it directly, e.g. `router.route(combobox_content)`.
-        let (marker_body, default_value) = if phantom_args.is_empty() {
-            (quote! { #where_clause; }, quote! { Self })
-        } else {
-            (
-                quote! {
-                    (
-                        #vis ::core::marker::PhantomData<(#(#phantom_args,)*)>,
-                    ) #where_clause;
-                },
-                quote! { Self(::core::marker::PhantomData) },
-            )
+        // The marker is a braced struct, which lives in the type namespace
+        // only. A unit or tuple struct would also claim the value namespace,
+        // so a parameter or local variable named after the component would
+        // be read as a pattern matching the marker instead of a new binding.
+        // The `PhantomData` field uses every type parameter, which the struct
+        // body must do.
+        let marker_body = quote! {
+            #where_clause {
+                __marker: ::core::marker::PhantomData<(#(#phantom_args,)*)>,
+            }
         };
 
         // The marker is what a `view!` invocation names, so it carries the
@@ -234,7 +222,7 @@ impl ToTokens for Component {
             impl #marker_impl_generics ::core::default::Default for #ident #marker_ty_generics #where_clause {
                 #[inline]
                 fn default() -> Self {
-                    #default_value
+                    Self { __marker: ::core::marker::PhantomData }
                 }
             }
 
@@ -329,7 +317,7 @@ mod tests {
             TokenStream::new(),
             quote! {
                 /// Renders a badge.
-                async fn badge(label: &str) -> Result { todo!() }
+                async fn badge(cx: &Cx, label: &str) -> Result { todo!() }
             },
         )
         .unwrap();

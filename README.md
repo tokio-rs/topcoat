@@ -39,6 +39,7 @@ Topcoat is a modular, batteries-included Rust framework for building full-stack 
 ```rust,ignore
 use topcoat::{
     Result,
+    context::Cx,
     router::{module_router, page},
     view::{View, component, view},
 };
@@ -49,7 +50,7 @@ async fn main() {
 }
 
 #[page]
-async fn home() -> Result<impl View> {
+async fn home(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html>
@@ -61,7 +62,7 @@ async fn home() -> Result<impl View> {
 }
 
 #[component]
-async fn hello(name: &str) -> Result<impl View> {
+async fn hello(cx: &Cx, name: &str) -> Result<impl View> {
     Ok(view! { <h1>"Hello, " (name) "!"</h1> })
 }
 ```
@@ -162,7 +163,7 @@ Topcoat UI is a component library based on [Tailwind](https://tailwindcss.com/) 
 
 ```rust,ignore
 #[component]
-async fn delete_card() -> Result<impl View> {
+async fn delete_card(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         card(
             card_header(
@@ -224,10 +225,8 @@ view! { <link rel="stylesheet" href=(topcoat::tailwind::stylesheet!())> }
 - [Linking to handlers](https://github.com/tokio-rs/topcoat/blob/main/docs/router/href.md): use `href!` for navigation links, form actions, and redirects.
 
 **Working with requests**
-- [Request context (`Cx`)](https://docs.rs/topcoat/latest/topcoat/context/index.html): the value pages, layouts, and components read from.
-- [App context](https://github.com/tokio-rs/topcoat/blob/main/docs/context/app_context.md): share long-lived values across requests, keyed by type.
+- [Context (`Cx`)](https://docs.rs/topcoat/latest/topcoat/context/index.html): read request data and values stored by type. Add shared values with the router builder's `.with`, or use `cx.with` to add a value for part of a request.
 - [Memoization](https://docs.rs/topcoat/latest/topcoat/context/attr.memoize.html): `#[memoize]` for per-request caching and fan-out dedup.
-- [Functions, not middlewares](https://docs.rs/topcoat/latest/topcoat/context/index.html#functions-not-middlewares): the recommended way to model auth and other request-scoped concerns.
 - [Cookies](https://docs.rs/topcoat/latest/topcoat/cookie/index.html): read and write the request cookie jar, with signed, encrypted, and prefixed cookies.
 - [Sessions](https://docs.rs/topcoat/latest/topcoat/session/index.html): bring-your-own-storage session authentication: login/logout lifecycle, sliding expiration, and token rotation.
 
@@ -245,7 +244,10 @@ view! { <link rel="stylesheet" href=(topcoat::tailwind::stylesheet!())> }
 
 **Miscellaneous**
 - [Topcoat UI](https://github.com/tokio-rs/topcoat/blob/main/docs/ui.md): premade components vendored into your project for you to edit.
-- [Mail](https://docs.rs/topcoat/latest/topcoat/mail/index.html): declare mail with the `mail!` macro, deliver through SMTP, file, or in-memory transports.
+- [Metadata](https://docs.rs/topcoat/latest/topcoat/metadata/index.html): titles, descriptions, and link previews for search engines and social networks, set per layout and page.
+- [Localization](https://docs.rs/topcoat/latest/topcoat/l10n/index.html): choose the language for each request and display translations from Fluent files.
+- [Mail](https://docs.rs/topcoat/latest/topcoat/mail/index.html): build mail with `Mail::builder`, deliver through SMTP, file, or in-memory transports.
+- [OpenAPI](https://docs.rs/topcoat/latest/topcoat/openapi/index.html): describe API routes where they are declared and generate an OpenAPI document from the router.
 
 **Third-party integrations**
 - [Tailwind](https://docs.rs/topcoat/latest/topcoat/tailwind/index.html): Tailwind CSS without Node, wired into the asset pipeline.
@@ -262,8 +264,6 @@ Planned features we'd like to bring to Topcoat. Have an idea? [Open an issue](ht
 - [ ] More Topcoat UI components, full "blocks" e.g. sign-in form
 - [ ] Better [Toasty](https://github.com/tokio-rs/toasty) integration (safely create/update records from forms without listing out all the fields)
 - [ ] Validations
-- [ ] Localization support
-- [ ] `OpenAPI` endpoints
 - [ ] Docs for how to deploy Topcoat
 - [ ] Pre-rendering for static pages
 - [ ] `WebTransport`

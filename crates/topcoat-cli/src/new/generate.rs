@@ -1,7 +1,7 @@
 use std::{fmt::Write as _, path::Path};
 
 use askama::Template;
-use topcoat_core_grammar::pretty::pretty_print_str;
+use topcoat_core_grammar::common::pretty::pretty_print_str;
 use topcoat_font::fontsource::{Family, Style};
 use topcoat_ui::{
     Registry,
@@ -190,6 +190,17 @@ impl Paths {
             "module_param"
         } else {
             "path_param"
+        }
+    }
+
+    /// How `href!` names the parameter declared in the child module `module`, which is
+    /// named after it: the module itself with module routing, where `module_param!`
+    /// makes that work, otherwise the parameter inside the module.
+    fn param_key(self, module: &str) -> String {
+        if self.is_module() {
+            module.to_owned()
+        } else {
+            format!("{module}::{module}")
         }
     }
 
@@ -474,6 +485,7 @@ pub fn generate(name: &PackageName, options: &ProjectOptions) -> Result<ProjectP
             &ScaffoldOptions {
                 theme: None,
                 components: &components,
+                registry_version: Some(topcoat_ui_registry::VERSION),
             },
         )?;
         for file in scaffold {

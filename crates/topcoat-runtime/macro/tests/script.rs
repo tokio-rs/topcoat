@@ -3,10 +3,12 @@
 //! runtime's routes fails at render time rather than in the browser.
 
 use topcoat::{
+    Result,
     asset::{AssetConfig, Manifest, ManifestEntry},
-    context::{Cx, CxTestBuilder},
-    runtime::{RuntimeSetup, SCRIPT},
-    view::{ViewExt, view},
+    context::Cx,
+    router::{Body, Router, page, to_bytes},
+    runtime::{RuntimeLayer, SCRIPT},
+    view::{View, ViewExt, view},
 };
 
 /// An asset config resolving the runtime script, so the tag can render
@@ -24,30 +26,41 @@ fn asset_config() -> AssetConfig {
     AssetConfig::hosted_at("/assets", manifest)
 }
 
+#[page("/")]
+async fn home(cx: &Cx) -> Result<impl View> {
+    Ok(view! { topcoat::runtime::script() })
+}
+
 #[tokio::test]
-async fn the_script_renders_on_a_router_set_up_for_the_runtime() {
-    let cx = &CxTestBuilder::new()
-        .app_context(asset_config())
-        .app_context(RuntimeSetup)
+async fn the_script_renders_behind_the_runtime_layer() {
+    let router = Router::builder()
+        .page(home)
+        .with(asset_config())
+        .layer(RuntimeLayer::new())
         .build();
-    let html = view! { cx => topcoat::runtime::script() }
-        .single()
-        .await
-        .unwrap()
-        .render(cx);
+    let request = http::Request::builder()
+        .uri("/")
+        .body(Body::empty())
+        .unwrap();
+
+    let response = router.handle(request).await;
+
+    assert!(response.status().is_success(), "{}", response.status());
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(bytes.to_vec()).unwrap();
     assert!(html.contains(r#"src="/assets/topcoat.js""#), "{html}");
 }
 
 #[tokio::test]
-#[should_panic(expected = "call `.runtime()` on the router builder")]
+#[should_panic(expected = "add `.layer(RuntimeLayer::new())` to the router builder")]
 async fn the_script_panics_on_a_router_without_the_runtime() {
-    let cx = &CxTestBuilder::new().app_context(asset_config()).build();
-    let _ = view! { cx => topcoat::runtime::script() }.single().await;
+    let cx = &Cx::new().with(asset_config());
+    let _ = view! { topcoat::runtime::script() }.single().await;
 }
 
 #[tokio::test]
-#[should_panic(expected = "call `.runtime()` on the router builder")]
+#[should_panic(expected = "add `.layer(RuntimeLayer::new())` to the router builder")]
 async fn the_check_runs_before_the_asset_is_resolved() {
-    let cx = &Cx::default();
-    let _ = view! { cx => topcoat::runtime::script() }.single().await;
+    let cx = &Cx::new();
+    let _ = view! { topcoat::runtime::script() }.single().await;
 }

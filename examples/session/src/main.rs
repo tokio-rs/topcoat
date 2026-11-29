@@ -1,5 +1,3 @@
-use topcoat::{cookie::RouterBuilderCookieExt, session::RouterBuilderSessionExt};
-
 mod login;
 mod logout;
 
@@ -12,9 +10,10 @@ use std::{
 use serde::Deserialize;
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
+    cookie::CookieLayer,
     router::{Slot, href, layout, module_router, page},
-    session::{self, SessionConfig, TokenHash},
+    session::{self, TokenHash},
     view::{View, view},
 };
 
@@ -24,9 +23,8 @@ async fn main() {
     // live is up to the application, here the in-memory `Database` below.
     topcoat::start(
         module_router!()
-            .cookies()
-            .sessions(SessionConfig::default())
-            .app_context(Database::default())
+            .layer(CookieLayer::new())
+            .with(Database::default())
             .build(),
     )
     .await
@@ -34,7 +32,7 @@ async fn main() {
 }
 
 #[layout]
-async fn root(slot: Slot<'_>) -> Result<impl View> {
+async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html>
@@ -85,7 +83,7 @@ struct User {
 }
 
 fn db(cx: &Cx) -> &Database {
-    app_context(cx)
+    context(cx)
 }
 
 // The session itself only carries a token hash; the user comes from the store.

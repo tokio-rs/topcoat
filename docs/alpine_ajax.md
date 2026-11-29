@@ -7,7 +7,7 @@ Everything below is re-exported from `topcoat::alpine_ajax` and gated behind the
 ```toml
 # Cargo.toml
 [dependencies]
-topcoat = { version = "0.10.0", features = ["alpine-ajax"] }
+topcoat = { version = "0.12.1", features = ["alpine-ajax"] }
 ```
 
 # Loading the Alpine AJAX script
@@ -17,12 +17,13 @@ Load the Alpine AJAX plugin before Alpine.js. Give both scripts `defer` so they 
 ```rust
 use topcoat::{
     Result,
+    context::Cx,
     router::{Slot, layout},
     view::{View, view},
 };
 
 #[layout]
-async fn root(slot: Slot<'_>) -> Result<impl View> {
+async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html>
@@ -118,7 +119,6 @@ async fn create_comment(cx: &Cx /* , Form(input): Form<NewComment> */) -> Result
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             view! {
-                cx =>
                 <form id="comment_form" x-target="comment_form comments" x-target.422="comment_form">
                     <textarea name="body"></textarea>
                     <p class="error">(message)</p>

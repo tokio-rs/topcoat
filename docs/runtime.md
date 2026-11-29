@@ -9,9 +9,9 @@ Use [`link`](struct.link.html) for navigation without a full document reload, wi
 Interactive pages need the runtime's browser script. `script()` renders the script tag; include it in your document head:
 
 ```rust
-# use topcoat::{Result, view::*};
+# use topcoat::{Result, context::Cx, view::*};
 # #[component]
-# async fn document() -> Result<impl View> {
+# async fn document(cx: &Cx) -> Result<impl View> {
 Ok(view! {
     <html>
         <head>
@@ -23,25 +23,25 @@ Ok(view! {
 # }
 ```
 
-Call [`runtime()`](RouterBuilderRuntimeExt::runtime) to enable page reruns, and load the [asset bundle](../asset/index.html) to serve the browser script. Register your application layers before calling `.runtime()`:
+Add a [`RuntimeLayer`] to enable page reruns, and load the [asset bundle](../asset/index.html) to serve the browser script. Add your application layers before the runtime layer:
 
 ```rust,no_run
 use topcoat::{
     asset::{AssetBundle, RouterBuilderAssetExt},
     router::{Router, RouterBuilderDiscoverExt, module_router},
-    runtime::RouterBuilderRuntimeExt,
+    runtime::RuntimeLayer,
 };
 
 pub fn router() -> Router {
     module_router!()
         .discover()
         .assets(AssetBundle::load().unwrap())
-        .runtime()
+        .layer(RuntimeLayer::new())
         .build()
 }
 ```
 
-The runtime reruns a page by sending its current signal values to the page's URL. The [`RuntimeLayer`] added by `.runtime()` converts this request into a `GET`, so the page and its layouts can render with those values. Registering your layers first lets them handle the rerun as a `GET`. See [`RuntimeLayer`] for the request format and rewrite behavior.
+The runtime reruns a page by sending its current signal values to the page's URL. The [`RuntimeLayer`] converts this request into a `GET`, so the page and its layouts can render with those values. Registering your layers first lets them handle the rerun as a `GET`. See [`RuntimeLayer`] for the request format and rewrite behavior.
 
 `module_router!()` registers pages from the module tree. `.discover()` adds [procedures](#procedures) and [shards](#shards) from your application. To register a procedure or shard explicitly, pass its name to `.route()`.
 
@@ -50,9 +50,9 @@ The runtime reruns a page by sending its current signal values to the page's URL
 A `$(...)` block is a **runtime expression**. Use it in a view to render its value:
 
 ```rust
-# use topcoat::{Result, view::*};
+# use topcoat::{Result, context::Cx, view::*};
 # #[component]
-# async fn example() -> Result<impl View> {
+# async fn example(cx: &Cx) -> Result<impl View> {
 Ok(view! {
     <p>"The answer: " $(1 + 2)</p>
 })
@@ -184,7 +184,7 @@ A **procedure** is an async server function called from a runtime expression. Us
 ```rust
 # use topcoat::{Result, context::Cx, runtime::{procedure, signal}, view::*};
 #[procedure]
-async fn double(value: usize) -> Result<usize> {
+async fn double(cx: &Cx, value: usize) -> Result<usize> {
     Ok(value * 2)
 }
 

@@ -35,6 +35,8 @@ git_release_name = "v{{ version }}"
 changelog_include = [
     "topcoat-alpine-ajax",
     "topcoat-asset",
+    "topcoat-asset-grammar",
+    "topcoat-asset-macro",
     "topcoat-cli",
     "topcoat-cookie",
     "topcoat-core",
@@ -48,9 +50,12 @@ changelog_include = [
     "topcoat-icon",
     "topcoat-icon-grammar",
     "topcoat-icon-macro",
+    "topcoat-l10n",
+    "topcoat-l10n-grammar",
+    "topcoat-l10n-macro",
     "topcoat-mail",
-    "topcoat-mail-grammar",
-    "topcoat-mail-macro",
+    "topcoat-metadata",
+    "topcoat-openapi",
     "topcoat-router",
     "topcoat-router-grammar",
     "topcoat-router-macro",
@@ -73,6 +78,16 @@ version_group = "topcoat"
 
 [[package]]
 name = "topcoat-asset"
+release = true
+version_group = "topcoat"
+
+[[package]]
+name = "topcoat-asset-grammar"
+release = true
+version_group = "topcoat"
+
+[[package]]
+name = "topcoat-asset-macro"
 release = true
 version_group = "topcoat"
 
@@ -142,17 +157,32 @@ release = true
 version_group = "topcoat"
 
 [[package]]
+name = "topcoat-l10n"
+release = true
+version_group = "topcoat"
+
+[[package]]
+name = "topcoat-l10n-grammar"
+release = true
+version_group = "topcoat"
+
+[[package]]
+name = "topcoat-l10n-macro"
+release = true
+version_group = "topcoat"
+
+[[package]]
 name = "topcoat-mail"
 release = true
 version_group = "topcoat"
 
 [[package]]
-name = "topcoat-mail-grammar"
+name = "topcoat-metadata"
 release = true
 version_group = "topcoat"
 
 [[package]]
-name = "topcoat-mail-macro"
+name = "topcoat-openapi"
 release = true
 version_group = "topcoat"
 

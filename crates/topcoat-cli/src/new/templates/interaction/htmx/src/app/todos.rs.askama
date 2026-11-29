@@ -15,7 +15,7 @@ use crate::components::input::input;
 use crate::features::todo::Todo;
 
 #[page{{ paths.page("/todos") }}]
-pub async fn page() -> Result<impl View> {
+pub async fn page(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <main{{ classes.main }}>
             <h1{{ classes.heading }}>"Todos"</h1>
@@ -59,7 +59,7 @@ pub async fn todo_list(cx: &Cx) -> Result<impl View> {
                                 variant: ButtonVariant::Outline,
                                 size: ButtonSize::Sm,
                                 attrs: attributes! {
-                                    hx-patch=(href!(id::toggle, id::Id(todo.id)))
+                                    hx-patch=(href!(id::toggle, {{ paths.param_key("id") }}: todo.id))
                                     hx-target="#todos"
                                     hx-swap="outerHTML"
                                 },
@@ -68,7 +68,7 @@ pub async fn todo_list(cx: &Cx) -> Result<impl View> {
 {%- else %}
                             <button
                                 {{- classes.button }}
-                                hx-patch=(href!(id::toggle, id::Id(todo.id)))
+                                hx-patch=(href!(id::toggle, {{ paths.param_key("id") }}: todo.id))
                                 hx-target="#todos"
                                 hx-swap="outerHTML"
                             >
@@ -85,7 +85,7 @@ pub async fn todo_list(cx: &Cx) -> Result<impl View> {
                                 variant: ButtonVariant::Ghost,
                                 size: ButtonSize::Sm,
                                 attrs: attributes! {
-                                    hx-delete=(href!(id::delete, id::Id(todo.id)))
+                                    hx-delete=(href!(id::delete, {{ paths.param_key("id") }}: todo.id))
                                     hx-target="#todos"
                                     hx-swap="outerHTML"
                                 },
@@ -94,7 +94,7 @@ pub async fn todo_list(cx: &Cx) -> Result<impl View> {
 {%- else %}
                             <button
                                 {{- classes.button }}
-                                hx-delete=(href!(id::delete, id::Id(todo.id)))
+                                hx-delete=(href!(id::delete, {{ paths.param_key("id") }}: todo.id))
                                 hx-target="#todos"
                                 hx-swap="outerHTML"
                             >
@@ -121,5 +121,5 @@ pub async fn create(cx: &Cx, Form(new_todo): Form<NewTodo>) -> Result<ViewHandle
     if !title.is_empty() {
         Todo::add(cx, title).await?;
     }
-    Ok(view! { cx => todo_list() }.single().await?)
+    Ok(view! { todo_list() }.single().await?)
 }

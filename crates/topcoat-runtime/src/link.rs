@@ -2,7 +2,7 @@
 #![cfg_attr(not(feature = "router"), allow(rustdoc::broken_intra_doc_links))]
 
 use topcoat_core::{
-    context::{Cx, try_app_context, try_request_context},
+    context::{Cx, try_context},
     error::Result,
 };
 use topcoat_view::{AttributeValueViewParts, Attributes, Child, View};
@@ -43,24 +43,17 @@ impl PrefetchMode {
     }
 }
 
-/// Returns the default prefetch mode for links in this context.
+/// Reads the default prefetch mode for links rendered with this context.
 ///
-/// Checks these sources in order and uses the first value it finds:
+/// Returns the context's `PrefetchMode`, falling back to
+/// [`PrefetchMode::Intent`] when no value is set.
 ///
-/// 1. A `PrefetchMode` in the request context.
-/// 2. A `PrefetchMode` in the app context.
-/// 3. [`PrefetchMode::Intent`].
-///
-/// Set the default for the app with
-/// [`RouterBuilderRuntimeExt::prefetch`](crate::RouterBuilderRuntimeExt::prefetch),
-/// or use [`Cx::with`] to set a `PrefetchMode` for links rendered in a
-/// particular scope.
+/// Choose the app's default by adding a `PrefetchMode` to the router with
+/// [`RouterBuilder::with`](topcoat_router::RouterBuilder::with). Use
+/// [`Cx::with`] to override it for links that receive a child context.
 #[must_use]
 pub fn prefetch_mode(cx: &Cx) -> PrefetchMode {
-    try_request_context::<PrefetchMode>(cx)
-        .or_else(|| try_app_context::<PrefetchMode>(cx))
-        .copied()
-        .unwrap_or_default()
+    try_context::<PrefetchMode>(cx).copied().unwrap_or_default()
 }
 
 /// Creates attributes that let an `<a>` element use runtime navigation.
@@ -121,7 +114,7 @@ mod tests {
     };
 
     use topcoat::view::{ViewExt, attributes, view};
-    use topcoat_core::context::CxTestBuilder;
+    use topcoat_core::context::Cx;
 
     use super::*;
 
@@ -137,14 +130,14 @@ mod tests {
     }
 
     fn render(view: impl View) -> String {
-        block_on(view.single()).unwrap().render(&Cx::default())
+        block_on(view.single()).unwrap().render(&Cx::new())
     }
 
     #[test]
     fn link_attrs_mark_the_anchor_with_its_destination_and_mode() {
-        let cx = &Cx::default();
+        let cx = &Cx::new();
         let attrs = link_attrs(cx, "/products", PrefetchMode::Viewport);
-        let html = render(view! { cx => <a (attrs)>"Products"</a> });
+        let html = render(view! { <a (attrs)>"Products"</a> });
 
         assert!(html.contains(r#"href="/products""#), "{html}");
         assert!(html.contains(r#"data-topcoat-link="viewport""#), "{html}");
@@ -152,7 +145,7 @@ mod tests {
 
     #[test]
     fn every_mode_renders_differently() {
-        let cx = &Cx::default();
+        let cx = &Cx::new();
         let mut seen = Vec::new();
         for prefetch in [
             PrefetchMode::Never,
@@ -160,7 +153,7 @@ mod tests {
             PrefetchMode::Viewport,
         ] {
             let attrs = link_attrs(cx, "/", prefetch);
-            let html = render(view! { cx => <a (attrs)></a> });
+            let html = render(view! { <a (attrs)></a> });
             assert!(!seen.contains(&html), "{html}");
             seen.push(html);
         }
@@ -168,9 +161,9 @@ mod tests {
 
     #[test]
     fn link_renders_an_anchor_with_forwarded_attributes() {
-        let cx = &Cx::default();
-        let attrs = attributes! { cx => class="nav" aria-current="page" };
-        let html = render(view! { cx => link(href: "/account", attrs: attrs, "Account") });
+        let cx = &Cx::new();
+        let attrs = attributes! { class="nav" aria-current="page" };
+        let html = render(view! { link(href: "/account", attrs: attrs, "Account") });
 
         assert!(html.starts_with("<a "), "{html}");
         assert!(html.contains(r#"href="/account""#), "{html}");
@@ -183,10 +176,9 @@ mod tests {
 
     #[test]
     fn explicit_props_take_precedence_over_forwarded_attributes() {
-        let cx = &Cx::default();
-        let attrs = attributes! { cx => href="/elsewhere" data-topcoat-link="viewport" };
+        let cx = &Cx::new();
+        let attrs = attributes! { href="/elsewhere" data-topcoat-link="viewport" };
         let html = render(view! {
-            cx =>
             link(href: "/account", prefetch: PrefetchMode::Never, attrs: attrs)
         });
 
@@ -196,28 +188,21 @@ mod tests {
     }
 
     #[test]
-    fn prefetch_mode_prefers_the_request_context_over_the_app_context() {
-        let app = CxTestBuilder::new()
-            .app_context(PrefetchMode::Viewport)
-            .build();
-        assert_eq!(prefetch_mode(&app), PrefetchMode::Viewport);
+    fn prefetch_mode_uses_the_innermost_value() {
+        let outer = Cx::new().with(PrefetchMode::Viewport);
+        assert_eq!(prefetch_mode(&outer), PrefetchMode::Viewport);
 
-        let scoped = app.with(PrefetchMode::Never);
+        let scoped = outer.with(PrefetchMode::Never);
         assert_eq!(prefetch_mode(&scoped), PrefetchMode::Never);
     }
 
     #[test]
     fn link_uses_the_context_mode_unless_given_one() {
-        let cx = &CxTestBuilder::new()
-            .app_context(PrefetchMode::Viewport)
-            .build();
-        let html = render(view! { cx => link(href: "/", "Home") });
+        let cx = &Cx::new().with(PrefetchMode::Viewport);
+        let html = render(view! { link(href: "/", "Home") });
         assert!(html.contains(r#"data-topcoat-link="viewport""#), "{html}");
 
-        let explicit = render(view! {
-            cx =>
-            link(href: "/", prefetch: PrefetchMode::Never, "Home")
-        });
+        let explicit = render(view! { link(href: "/", prefetch: PrefetchMode::Never, "Home") });
         assert!(
             explicit.contains(r#"data-topcoat-link="never""#),
             "{explicit}"

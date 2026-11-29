@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use topcoat::{
     Result,
     context::Cx,
-    cookie::{CookieStore, Cookies, Key, RouterBuilderCookieExt, cookie_store, signed_cookies},
+    cookie::{CookieLayer, CookieStore, Cookies, Key, cookie_store, signed_cookies},
     router::{module_router, page},
     view::{View, view},
 };
@@ -14,8 +14,8 @@ async fn main() {
     // a new one on every start.
     topcoat::start(
         module_router!()
-            .cookies()
-            .app_context(Key::generate())
+            .layer(CookieLayer::new())
+            .with(Key::generate())
             .build(),
     )
     .await

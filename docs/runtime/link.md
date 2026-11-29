@@ -5,13 +5,14 @@ Use `link` inside a view, with [`href!`] pointing to a page in your app:
 ```rust
 use topcoat::{
     Result,
+    context::Cx,
     router::{href, page},
     runtime::link,
     view::{View, view},
 };
 
 #[page]
-async fn home() -> Result<impl View> {
+async fn home(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         link(href: href!(about::page), "About")
     })
@@ -21,14 +22,14 @@ mod about {
     use super::*;
 
     #[page]
-    pub async fn page() -> Result<impl View> {
+    pub async fn page(cx: &Cx) -> Result<impl View> {
         Ok(view! { <h1>"About"</h1> })
     }
 }
 # fn main() {}
 ```
 
-With module routing, this links to `/about`. Enable `.runtime()` on the router, load the asset bundle, and include `topcoat::runtime::script()` in the document head. See the [runtime setup guide] for the full setup.
+With module routing, this links to `/about`. Add a [`RuntimeLayer`](crate::RuntimeLayer) to the router, load the asset bundle, and include `topcoat::runtime::script()` in the document head. See the [runtime setup guide] for the full setup.
 
 The component renders an ordinary `<a>`, so the link also works without JavaScript. Use a plain `<a href=(href!(about::page))>` when you want a normal page load.
 
@@ -40,16 +41,17 @@ Set `prefetch` on a link to choose when its destination loads:
 
 ```rust
 use topcoat::{
+    context::Cx,
     router::href,
     runtime::{PrefetchMode, link},
     view::view,
 };
 # #[topcoat::router::page("/products")]
-# async fn products() -> topcoat::Result<impl topcoat::view::View> { Ok(view! { "Products" }) }
+# async fn products(cx: &Cx) -> topcoat::Result<impl topcoat::view::View> { Ok(view! { "Products" }) }
 # #[topcoat::router::page("/reports")]
-# async fn reports() -> topcoat::Result<impl topcoat::view::View> { Ok(view! { "Reports" }) }
+# async fn reports(cx: &Cx) -> topcoat::Result<impl topcoat::view::View> { Ok(view! { "Reports" }) }
 # #[topcoat::view::component]
-# async fn example() -> topcoat::Result<impl topcoat::view::View> {
+# async fn example(cx: &Cx) -> topcoat::Result<impl topcoat::view::View> {
 Ok(view! {
     link(href: href!(products), prefetch: PrefetchMode::Viewport, "Products")
     link(href: href!(reports), prefetch: PrefetchMode::Never, "Reports")
@@ -61,21 +63,21 @@ Ok(view! {
 
 Prefetching renders the destination on the server even if the user never opens it. Keep mutations in form submissions or procedures rather than page rendering.
 
-Set the default for the app with [`RouterBuilderRuntimeExt::prefetch`](crate::RouterBuilderRuntimeExt::prefetch):
+Choose the app's default by adding a `PrefetchMode` to the router's context:
 
 ```rust
 use topcoat::{
     router::Router,
-    runtime::{PrefetchMode, RouterBuilderRuntimeExt},
+    runtime::{PrefetchMode, RuntimeLayer},
 };
 
 let router = Router::builder()
-    .runtime()
-    .prefetch(PrefetchMode::Viewport)
+    .layer(RuntimeLayer::new())
+    .with(PrefetchMode::Viewport)
     .build();
 ```
 
-To choose a default for part of a page, add a `PrefetchMode` to its context:
+For a different default in part of a page, give that part a child context containing a `PrefetchMode`:
 
 ```rust
 use topcoat::{
@@ -85,28 +87,28 @@ use topcoat::{
     view::{View, view},
 };
 # #[topcoat::router::page("/reports")]
-# async fn reports() -> topcoat::Result<impl View> { Ok(view! { "Reports" }) }
+# async fn reports(cx: &Cx) -> topcoat::Result<impl View> { Ok(view! { "Reports" }) }
 
 fn reports_nav(cx: &Cx) -> impl View {
     let cx = cx.with(PrefetchMode::Never);
-    view! { cx =>
+    view! {
         link(href: href!(reports), "Reports")
     }
 }
 ```
 
-A link's `prefetch` argument takes precedence over the request context, then the app context, then `Intent`. [`prefetch_mode`] returns the default for a context.
+A link uses its `prefetch` argument when one is given. Otherwise, it uses the `PrefetchMode` in its context, or `Intent` if there is none. A value added with `Cx::with` overrides the router's default for that child context. Use [`prefetch_mode`] to read the context's default.
 
 # Custom Anchors
 
 Pass `attrs` to add classes and other HTML attributes:
 
 ```rust
-# use topcoat::{router::href, runtime::link, view::{attributes, view}};
+# use topcoat::{context::Cx, router::href, runtime::link, view::{attributes, view}};
 # #[topcoat::router::page("/products")]
-# async fn products() -> topcoat::Result<impl topcoat::view::View> { Ok(view! { "Products" }) }
+# async fn products(cx: &Cx) -> topcoat::Result<impl topcoat::view::View> { Ok(view! { "Products" }) }
 # #[topcoat::view::component]
-# async fn example() -> topcoat::Result<impl topcoat::view::View> {
+# async fn example(cx: &Cx) -> topcoat::Result<impl topcoat::view::View> {
 Ok(view! {
     link(
         href: href!(products),
@@ -129,11 +131,11 @@ use topcoat::{
     view::{View, view},
 };
 # #[topcoat::router::page("/products")]
-# async fn products() -> topcoat::Result<impl View> { Ok(view! { "Products" }) }
+# async fn products(cx: &Cx) -> topcoat::Result<impl View> { Ok(view! { "Products" }) }
 
 fn products_link(cx: &Cx) -> impl View {
     let attrs = link_attrs(cx, href!(products), prefetch_mode(cx));
-    view! { cx =>
+    view! {
         <a class="product-card" (attrs)>
             <strong>"Browse products"</strong>
             <span>"See what's new"</span>

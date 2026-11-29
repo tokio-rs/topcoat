@@ -39,6 +39,7 @@ use crate::{
 /// // src/app/echo.rs
 /// use topcoat::{
 ///     Result,
+///     context::Cx,
 ///     router::{
 ///         content::websocket::{Message, WebSocketUpgrade},
 ///         response::Response,
@@ -47,7 +48,7 @@ use crate::{
 /// };
 ///
 /// #[route(GET)]
-/// async fn echo(upgrade: WebSocketUpgrade) -> Result<Response> {
+/// async fn echo(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
 ///     upgrade.on_upgrade(|mut socket| async move {
 ///         while let Some(Ok(message)) = socket.recv().await {
 ///             if matches!(message, Message::Text(_) | Message::Binary(_))
@@ -60,14 +61,14 @@ use crate::{
 /// }
 /// ```
 ///
-/// The callback outlives the handler, so it cannot borrow the request context.
-/// Clone [`Cx`] and move it into the callback to read context there:
+/// The callback runs after the handler returns. Move a clone of [`Cx`] into
+/// it to keep access to context values without borrowing from the handler:
 ///
 /// ```rust
 /// // src/app/greet.rs
 /// use topcoat::{
 ///     Result,
-///     context::{Cx, request_context},
+///     context::{Cx, context},
 ///     router::{
 ///         content::websocket::{Message, WebSocketUpgrade},
 ///         response::Response,
@@ -83,7 +84,7 @@ use crate::{
 /// async fn greet(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
 ///     let cx = cx.clone();
 ///     upgrade.on_upgrade(move |mut socket| async move {
-///         let customer: &Customer = request_context(&cx);
+///         let customer: &Customer = context(&cx);
 ///         let _ = socket.send(Message::text(customer.name.as_str())).await;
 ///     })
 /// }
@@ -331,7 +332,7 @@ mod tests {
     use http::Request;
     use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
     use tokio_tungstenite::tungstenite;
-    use topcoat_core::context::CxTestBuilder;
+    use topcoat_core::context::Cx;
 
     use super::*;
     use crate::{
@@ -351,7 +352,7 @@ mod tests {
             builder = builder.header(*name, *value);
         }
         let (parts, ()) = builder.body(()).expect("request should build").into_parts();
-        CxTestBuilder::new().request_context(parts).build()
+        Cx::new().with(parts)
     }
 
     /// The headers of a conforming handshake request.
