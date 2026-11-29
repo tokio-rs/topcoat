@@ -1,19 +1,11 @@
 use std::sync::Arc;
 
 use crate::{
-    RegionId,
+    HtmlContext, RegionId,
     buffer::{InstructionPtr, ViewBuffer},
 };
 
-/// The index of a static string in a [`ConstBuffer`].
-#[derive(Debug, Clone, Copy)]
-pub(super) struct StaticStrPtr(usize);
-
-/// The index of an owned string in a [`ConstBuffer`].
-#[derive(Debug, Clone, Copy)]
-pub(super) struct StringPtr(usize);
-
-/// The location of a string copied into a [`ConstBuffer`]'s string storage.
+/// The location of a string written into a [`ConstBuffer`]'s string storage.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StrPtr {
     pub(super) offset: usize,
@@ -41,8 +33,6 @@ pub(super) struct HeadersPtr(usize);
 /// typed pointer.
 #[derive(Debug, Default)]
 pub(super) struct ConstBuffer {
-    static_strs: Vec<&'static str>,
-    strings: Vec<String>,
     strs: String,
     views: Vec<(Arc<ViewBuffer>, InstructionPtr)>,
     regions: Vec<RegionId>,
@@ -56,40 +46,20 @@ impl ConstBuffer {
         Self::default()
     }
 
-    #[inline]
-    pub(super) fn push_static_str(&mut self, value: &'static str) -> StaticStrPtr {
-        self.static_strs.push(value);
-        StaticStrPtr(self.static_strs.len() - 1)
-    }
-
-    #[inline]
-    #[must_use]
-    pub(super) fn fetch_static_str(&self, ptr: StaticStrPtr) -> &'static str {
-        self.static_strs[ptr.0]
-    }
-
-    #[inline]
-    pub(super) fn push_string(&mut self, value: String) -> StringPtr {
-        self.strings.push(value);
-        StringPtr(self.strings.len() - 1)
-    }
-
-    #[inline]
-    #[must_use]
-    pub(super) fn fetch_string(&self, ptr: StringPtr) -> &str {
-        &self.strings[ptr.0]
-    }
-
-    /// Copies a borrowed string to the end of the string storage.
+    /// Writes a string to the end of the string storage, escaped or
+    /// validated for `context`.
     ///
     /// # Panics
     ///
-    /// Panics if the string is longer than `u32::MAX` bytes.
+    /// Panics if the written string is longer than `u32::MAX` bytes, or if
+    /// `context` is an ident context and the string contains a character
+    /// that could break out of the identifier.
     #[inline]
-    pub(super) fn push_str(&mut self, value: &str) -> StrPtr {
+    pub(super) fn push_str(&mut self, value: &str, context: HtmlContext) -> StrPtr {
         let offset = self.strs.len();
-        let len = u32::try_from(value.len()).expect("string exceeds the buffer's length limit");
-        self.strs.push_str(value);
+        context.escape(value, &mut self.strs);
+        let len = u32::try_from(self.strs.len() - offset)
+            .expect("string exceeds the buffer's length limit");
         StrPtr { offset, len }
     }
 
@@ -144,8 +114,6 @@ impl ConstBuffer {
     #[allow(unused)]
     pub(super) fn print_stats(&self) {
         println!("ConstBuffer {{");
-        println!("  static_strs: {}", self.static_strs.len());
-        println!("  strings: {}", self.strings.len());
         println!("  strs: {} bytes", self.strs.len());
         println!("  regions: {}", self.regions.len());
         #[cfg(feature = "http")]

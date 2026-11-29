@@ -189,8 +189,7 @@ impl ViewHandle {
     /// # Panics
     ///
     /// Panics if the view is a nested handle rendered outside the build it
-    /// belongs to, or if a dynamic attribute key or element name in the
-    /// view contains a character that could break out of the identifier.
+    /// belongs to.
     #[must_use]
     #[track_caller]
     pub fn render(self, cx: &Cx) -> String {
@@ -212,8 +211,7 @@ impl ViewHandle {
     /// # Panics
     ///
     /// Panics if the view is a nested handle rendered outside the build it
-    /// belongs to, or if a dynamic attribute key or element name in the
-    /// view contains a character that could break out of the identifier.
+    /// belongs to.
     #[cfg(feature = "http")]
     #[must_use]
     #[track_caller]
@@ -239,9 +237,7 @@ impl ViewHandle {
     /// # Panics
     ///
     /// Panics if the view is a nested handle and no build is running on the
-    /// current task, or a different one is, or if a dynamic attribute key or
-    /// element name in the view contains a character that could break out of
-    /// the identifier.
+    /// current task, or a different one is.
     #[track_caller]
     pub fn render_into(self, cx: &Cx, f: &mut Formatter<'_>) {
         match self.repr {

@@ -340,7 +340,7 @@ impl Sink<'_> {
     #[inline]
     fn push_static_str(&mut self, value: &'static str, context: HtmlContext) {
         match self {
-            Self::Buffer(buffer) => buffer.push_static_str(value, context),
+            Self::Buffer(buffer) => buffer.push_str(value, context),
             Self::Collector { collector, cx } => {
                 collector.push(cx, CollectedPart::StaticStr { value, context });
             }
@@ -350,7 +350,7 @@ impl Sink<'_> {
     #[inline]
     fn push_promoted_str(&mut self, value: &'static &'static str, context: HtmlContext) {
         match self {
-            Self::Buffer(buffer) => buffer.push_promoted_str(value, context),
+            Self::Buffer(buffer) => buffer.push_str(value, context),
             Self::Collector { collector, cx } => {
                 collector.push(cx, CollectedPart::PromotedStr { value, context });
             }
@@ -360,7 +360,7 @@ impl Sink<'_> {
     #[inline]
     fn push_string(&mut self, value: String, context: HtmlContext) {
         match self {
-            Self::Buffer(buffer) => buffer.push_string(value, context),
+            Self::Buffer(buffer) => buffer.push_str(&value, context),
             Self::Collector { collector, cx } => {
                 collector.push(cx, CollectedPart::String { value, context });
             }

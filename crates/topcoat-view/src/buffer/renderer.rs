@@ -49,25 +49,12 @@ impl<'a> Renderer<'a> {
                     Renderer::new(buffer, entry).execute(cx, f);
                 }
 
-                Instruction::PromotedStr { value, context } => {
-                    context.escape(value, f.buf());
-                }
-                Instruction::StaticStr { ptr, context } => {
-                    context.escape(consts.fetch_static_str(*ptr), f.buf());
-                }
-                Instruction::Str {
-                    offset,
-                    len,
-                    context,
-                } => {
+                Instruction::Str { offset, len } => {
                     let ptr = StrPtr {
                         offset: *offset,
                         len: *len,
                     };
-                    context.escape(consts.fetch_str(ptr), f.buf());
-                }
-                Instruction::String { ptr, context } => {
-                    context.escape(consts.fetch_string(*ptr), f.buf());
+                    f.write_str(consts.fetch_str(ptr));
                 }
 
                 Instruction::RegionStart { ptr } => {

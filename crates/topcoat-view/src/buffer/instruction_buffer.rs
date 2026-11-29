@@ -58,10 +58,7 @@ impl InstructionBuffer {
                 Instruction::Call { .. } => "Call",
                 Instruction::Ret => "Ret",
                 Instruction::ViewHandle { .. } => "ViewHandle",
-                Instruction::PromotedStr { .. } => "PromotedStr",
-                Instruction::StaticStr { .. } => "StaticStr",
                 Instruction::Str { .. } => "Str",
-                Instruction::String { .. } => "String",
                 Instruction::RegionStart { .. } => "RegionStart",
                 Instruction::RegionEnd { .. } => "RegionEnd",
                 #[cfg(feature = "http")]

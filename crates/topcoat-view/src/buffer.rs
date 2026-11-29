@@ -10,7 +10,7 @@ use core::fmt::NumBuffer;
 
 #[cfg(feature = "http")]
 use const_buffer::HeadersPtr;
-use const_buffer::{ConstBuffer, RegionPtr, StaticStrPtr, StrPtr, StringPtr, ViewPtr};
+use const_buffer::{ConstBuffer, RegionPtr, StrPtr, ViewPtr};
 pub use handle::*;
 use id::ViewBufferId;
 use instruction::Instruction;
@@ -116,9 +116,7 @@ impl ViewBuffer {
     #[inline]
     fn push_view(&mut self, view: ViewHandle) {
         match view.repr() {
-            ViewRepr::Static(body) => {
-                self.push_static_str(body, HtmlContext::Unescaped);
-            }
+            ViewRepr::Static(body) => self.push_str(body, HtmlContext::Unescaped),
             ViewRepr::Scoped { buffer, entry, .. } => {
                 assert!(
                     buffer == self.id,
@@ -243,12 +241,12 @@ impl ViewBuffer {
 
     #[inline]
     fn push_f32(&mut self, value: f32) {
-        self.push_string(value.to_string(), HtmlContext::Unescaped);
+        self.push_str(&value.to_string(), HtmlContext::Unescaped);
     }
 
     #[inline]
     fn push_f64(&mut self, value: f64) {
-        self.push_string(value.to_string(), HtmlContext::Unescaped);
+        self.push_str(&value.to_string(), HtmlContext::Unescaped);
     }
 
     #[inline]
@@ -256,49 +254,14 @@ impl ViewBuffer {
         self.push_str(value.encode_utf8(&mut [0; 4]), context);
     }
 
-    /// Appends a static string held by reference.
-    ///
-    /// Pass `&"..."`, which Rust promotes to a reference into the binary's
-    /// read-only data. The string stays out of the buffer's constants, so
-    /// prefer this over [`push_static_str`](Self::push_static_str) whenever
-    /// the string is written as a literal.
-    #[inline]
-    fn push_promoted_str(&mut self, value: &'static &'static str, context: HtmlContext) {
-        if value.is_empty() {
-            return;
-        }
-        self.push_instruction(Instruction::PromotedStr { value, context });
-    }
-
-    #[inline]
-    fn push_static_str(&mut self, value: &'static str, context: HtmlContext) {
-        if value.is_empty() {
-            return;
-        }
-        let ptr = self.consts.push_static_str(value);
-        self.push_instruction(Instruction::StaticStr { ptr, context });
-    }
-
+    /// Appends a string, escaped or validated for `context`.
     #[inline]
     fn push_str(&mut self, value: &str, context: HtmlContext) {
         if value.is_empty() {
             return;
         }
-        let StrPtr { offset, len } = self.consts.push_str(value);
-        self.push_instruction(Instruction::Str {
-            offset,
-            len,
-            context,
-        });
-    }
-
-    #[inline]
-    fn push_string(&mut self, value: String, context: HtmlContext) {
-        if value.is_empty() {
-            return;
-        }
-        let ptr = self.consts.push_string(value);
-        self.push_instruction(Instruction::String { ptr, context });
+        let StrPtr { offset, len } = self.consts.push_str(value, context);
+        self.push_instruction(Instruction::Str { offset, len });
     }
 
     #[inline]
