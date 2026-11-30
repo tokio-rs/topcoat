@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use topcoat_core::context::Cx;
 
-use crate::{Captured, ClassFragment, Formatter, HtmlContext, Unescaped};
+use crate::{ClassFragment, Formatter, HtmlContext, Rendered, Unescaped};
 
 /// A value that can be written as an attribute value.
 ///
@@ -251,286 +251,155 @@ impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10);
 impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11);
 impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12);
 
-/// An attribute value captured from any [`AttributeValueViewParts`] value.
+/// A captured attribute value.
 ///
-/// Values retain their HTML context for escaping when rendered. Reusing a
-/// captured value as an attribute value or class entry preserves its output.
-#[non_exhaustive]
+/// The value is escaped when it is captured and written as is afterwards.
+/// Reusing it as an attribute value or as a class list entry preserves its
+/// output.
 #[derive(Debug, Default, Clone)]
-pub enum AttributeValue {
-    /// Marks the attribute as not rendered.
-    ///
-    /// An absent value keeps its key in an [`Attributes`](crate::Attributes)
-    /// collection, so it still replaces an earlier value when collections
-    /// are merged, but the attribute is not rendered.
-    #[default]
-    Absent,
-    /// A present value that renders nothing, like a `true` boolean
-    /// attribute (`disabled=""`).
-    Empty,
-    /// A static string held by reference.
-    PromotedStr {
-        value: &'static &'static str,
-        context: HtmlContext,
-    },
-    /// A static string.
-    StaticStr {
-        value: &'static str,
-        context: HtmlContext,
-    },
-    /// An owned string.
-    String { value: String, context: HtmlContext },
-}
+pub struct AttributeValue(Option<String>);
 
 impl AttributeValue {
+    /// Captures the text `value` writes as an attribute value.
+    ///
+    /// The result is absent when `value` reports that its attribute should
+    /// be omitted.
+    pub(crate) fn capture(cx: &Cx, value: impl AttributeValueFragment) -> Self {
+        if !value.attribute_present() {
+            return Self::absent();
+        }
+        let mut out = Rendered::default();
+        Formatter::new(&mut out).in_context(HtmlContext::AttributeValue, |f| value.fmt(cx, f));
+        Self(Some(out.html))
+    }
+
     /// Returns the value that marks its attribute as absent.
+    ///
+    /// An absent value still replaces an earlier value for the same key, but
+    /// its attribute is not rendered.
     #[inline]
     #[must_use]
     pub fn absent() -> Self {
-        Self::Absent
+        Self(None)
     }
 
     /// Returns whether the attribute holding this value should be rendered.
     #[inline]
     #[must_use]
     pub fn is_present(&self) -> bool {
-        !matches!(self, Self::Absent)
-    }
-
-    /// Writes the value into `parts` under the context it was captured
-    /// with.
-    #[inline]
-    fn push_into(self, parts: &mut PartsWriter<'_>) {
-        match self {
-            Self::Absent | Self::Empty => {}
-            Self::PromotedStr { value, context } => {
-                parts.in_context(context, |parts| {
-                    parts.push_promoted_str(value);
-                });
-            }
-            Self::StaticStr { value, context } => {
-                parts.in_context(context, |parts| {
-                    parts.push_static_str(value);
-                });
-            }
-            Self::String { value, context } => {
-                parts.in_context(context, |parts| {
-                    parts.push_string(value);
-                });
-            }
-        }
-    }
-
-    /// Writes the value into `parts` under the context it was captured
-    /// with, copying an owned string instead of moving it.
-    #[inline]
-    fn push_ref_into(&self, parts: &mut PartsWriter<'_>) {
-        match self {
-            Self::Absent | Self::Empty => {}
-            Self::PromotedStr { value, context } => {
-                parts.in_context(*context, |parts| {
-                    parts.push_promoted_str(value);
-                });
-            }
-            Self::StaticStr { value, context } => {
-                parts.in_context(*context, |parts| {
-                    parts.push_static_str(value);
-                });
-            }
-            Self::String { value, context } => {
-                parts.in_context(*context, |parts| {
-                    parts.push_str(value);
-                });
-            }
-        }
+        self.0.is_some()
     }
 }
 
-impl AttributeValueViewParts for AttributeValue {
+impl AttributeValueFragment for AttributeValue {
     #[inline]
     fn attribute_present(&self) -> bool {
         self.is_present()
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push_into(parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        AttributeValueFragment::fmt(&self, cx, f);
     }
 }
 
-impl AttributeValueViewParts for &AttributeValue {
+impl AttributeValueFragment for &AttributeValue {
     #[inline]
     fn attribute_present(&self) -> bool {
         self.is_present()
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push_ref_into(parts);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        if let Some(value) = &self.0 {
+            f.write_str_unescaped(value);
+        }
     }
 }
 
-/// A captured attribute value spliced in as a single class list entry, such
-/// as one taken from an [`Attributes`](crate::Attributes) collection with
-/// [`remove`](crate::Attributes::remove). An absent value is skipped.
-impl ClassViewParts for AttributeValue {
+/// A captured attribute value written as a single class list entry. An
+/// absent value is skipped.
+impl ClassFragment for AttributeValue {
     #[inline]
     fn is_present(&self) -> bool {
         AttributeValue::is_present(self)
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push_into(parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        AttributeValueFragment::fmt(&self, cx, f);
     }
 }
 
-impl ClassViewParts for &AttributeValue {
+impl ClassFragment for &AttributeValue {
     #[inline]
     fn is_present(&self) -> bool {
         AttributeValue::is_present(self)
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push_ref_into(parts);
-    }
-}
-
-impl Captured for AttributeValue {
-    #[inline]
-    fn empty() -> Self {
-        Self::Empty
-    }
-
-    #[inline]
-    fn promoted_str(value: &'static &'static str, context: HtmlContext) -> Self {
-        Self::PromotedStr { value, context }
-    }
-
-    #[inline]
-    fn static_str(value: &'static str, context: HtmlContext) -> Self {
-        Self::StaticStr { value, context }
-    }
-
-    #[inline]
-    fn string(value: String, context: HtmlContext) -> Self {
-        Self::String { value, context }
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        AttributeValueFragment::fmt(self, cx, f);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Attributes, internal::Builder};
 
-    /// Captures `value` the way [`Attributes::insert`] does.
-    fn capture(value: impl AttributeValueViewParts) -> AttributeValue {
-        let cx = Cx::new();
-        let mut attrs = Attributes::new();
-        attrs.insert(&cx, "x", value);
-        attrs.remove("x").unwrap()
+    fn capture(value: impl AttributeValueFragment) -> AttributeValue {
+        AttributeValue::capture(&Cx::new(), value)
     }
 
-    /// Writes a captured value in attribute value position and renders it.
-    fn render(value: &AttributeValue) -> String {
-        let cx = Cx::new();
-        Builder::build(&cx, |b| b.attribute_value(value)).render(&cx)
-    }
-
-    #[test]
-    fn a_single_promoted_string_is_kept_as_is() {
-        let value = capture(PromotedStr(&"a\"b"));
-        assert!(matches!(
-            value,
-            AttributeValue::PromotedStr {
-                value: &"a\"b",
-                context: HtmlContext::AttributeValue,
-            }
-        ));
-        assert_eq!(render(&value), "a&quot;b");
+    /// Returns what `value` writes in attribute value position.
+    fn written(value: &AttributeValue) -> String {
+        let mut out = Rendered::default();
+        Formatter::new(&mut out).in_context(HtmlContext::AttributeValue, |f| {
+            AttributeValueFragment::fmt(value, &Cx::new(), f);
+        });
+        out.html
     }
 
     #[test]
-    fn a_single_static_string_is_kept_as_is() {
-        let value = capture(StaticStr("a"));
-        assert!(matches!(
-            value,
-            AttributeValue::StaticStr { value: "a", .. }
-        ));
-        assert_eq!(render(&value), "a");
-    }
-
-    #[test]
-    fn a_single_borrowed_string_is_owned_but_not_escaped_yet() {
+    fn a_value_is_escaped_once() {
         let value = capture("a\"b");
-        let AttributeValue::String { value, context } = &value else {
-            panic!("expected an owned string");
-        };
-        assert_eq!(value, "a\"b");
-        assert_eq!(*context, HtmlContext::AttributeValue);
+        assert_eq!(written(&value), "a&quot;b");
     }
 
     #[test]
-    fn an_unescaped_string_keeps_its_context() {
-        let value = capture(Unescaped::new_unchecked(PromotedStr(&"a&quot;b")));
-        assert!(matches!(
-            value,
-            AttributeValue::PromotedStr {
-                context: HtmlContext::Unescaped,
-                ..
-            }
-        ));
-        assert_eq!(render(&value), "a&quot;b");
+    fn an_unescaped_value_is_kept_verbatim() {
+        let value = capture(Unescaped::new_unchecked("a&quot;b"));
+        assert_eq!(written(&value), "a&quot;b");
     }
 
     #[test]
-    fn a_true_boolean_is_empty() {
+    fn multiple_parts_are_joined() {
+        let value = capture(("a\"", 1, Unescaped::new_unchecked("&")));
+        assert_eq!(written(&value), "a&quot;1&");
+    }
+
+    #[test]
+    fn a_true_boolean_is_present_and_empty() {
         let value = capture(true);
-        assert!(matches!(value, AttributeValue::Empty));
         assert!(value.is_present());
-        assert_eq!(render(&value), "");
+        assert_eq!(written(&value), "");
     }
 
     #[test]
     fn a_false_boolean_and_none_are_absent() {
-        assert!(matches!(capture(false), AttributeValue::Absent));
-        assert!(matches!(
-            capture(Option::<&str>::None),
-            AttributeValue::Absent
-        ));
-    }
-
-    #[test]
-    fn multiple_parts_are_rendered_and_escaped_once() {
-        let value = capture(("a\"", 1, Unescaped::new_unchecked(StaticStr("&"))));
-        let AttributeValue::String { value, context } = &value else {
-            panic!("expected a rendered string");
-        };
-        assert_eq!(value, "a&quot;1&");
-        assert_eq!(*context, HtmlContext::Unescaped);
-    }
-
-    #[test]
-    fn a_primitive_is_rendered() {
-        let value = capture(42);
-        assert!(matches!(value, AttributeValue::String { .. }));
-        assert_eq!(render(&value), "42");
-    }
-
-    #[test]
-    fn a_rendered_value_is_not_escaped_again() {
-        let value = capture(("a\"", "b"));
-        assert_eq!(render(&value), "a&quot;b");
+        assert!(!capture(false).is_present());
+        assert!(!capture(Option::<&str>::None).is_present());
     }
 
     #[test]
     fn a_captured_value_captures_as_itself() {
-        let value = capture(PromotedStr(&"a"));
+        let value = capture("a\"b");
         let again = capture(&value);
-        assert!(matches!(
-            again,
-            AttributeValue::PromotedStr { value: &"a", .. }
-        ));
+        assert_eq!(written(&again), "a&quot;b");
+    }
+
+    #[test]
+    fn capturing_an_absent_value_stays_absent() {
+        assert!(!capture(AttributeValue::absent()).is_present());
     }
 }
