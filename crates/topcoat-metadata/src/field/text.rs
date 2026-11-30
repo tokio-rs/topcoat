@@ -4,7 +4,7 @@ use topcoat_core::context::Cx;
 #[cfg(feature = "l10n")]
 use topcoat_l10n::Translation;
 #[cfg(feature = "view")]
-use topcoat_view::{AttributeValueViewParts, NodeViewParts, PartsWriter};
+use topcoat_view::{AttributeValueFragment, Formatter, NodeFragment};
 
 /// A text value used in page metadata, such as a title or description.
 ///
@@ -33,19 +33,15 @@ impl Text {
         }
     }
 
-    /// Adds the text to the view, translating it with `cx` if needed.
+    /// Writes the text to `f`, translating it with `cx` if needed.
     #[cfg(feature = "view")]
     #[cfg_attr(not(feature = "l10n"), allow(unused_variables))]
-    fn push(&self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn write(&self, cx: &Cx, f: &mut Formatter<'_>) {
         match self {
-            Self::Str(Cow::Borrowed(text)) => parts.push_static_str(text),
-            Self::Str(Cow::Owned(text)) => parts.push_str(text),
+            Self::Str(text) => f.write_str(text),
             #[cfg(feature = "l10n")]
-            Self::Translation(translation) => match translation.resolve(cx) {
-                Cow::Borrowed(text) => parts.push_static_str(text),
-                Cow::Owned(text) => parts.push_string(text),
-            },
-        };
+            Self::Translation(translation) => f.write_str(&translation.resolve(cx)),
+        }
     }
 }
 
@@ -76,21 +72,21 @@ impl From<Translation<'static>> for Text {
 
 /// Renders escaped text using the view's context to resolve translations.
 #[cfg(feature = "view")]
-impl NodeViewParts for &Text {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push(cx, parts);
+impl NodeFragment for &Text {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        self.write(cx, f);
     }
 }
 
 /// Renders text in an HTML attribute, resolving translations with the view's
 /// context. For example, `<meta name="description" content=(description)>`.
 #[cfg(feature = "view")]
-impl AttributeValueViewParts for &Text {
+impl AttributeValueFragment for &Text {
     fn attribute_present(&self) -> bool {
         true
     }
 
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push(cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        self.write(cx, f);
     }
 }

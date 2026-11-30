@@ -2,7 +2,7 @@ use topcoat::{
     Result,
     context::Cx,
     router::href,
-    view::{AttributeValueViewParts, Child, View, component, view},
+    view::{AttributeValueFragment, Child, View, component, view},
 };
 
 use super::icons::logo;
@@ -99,7 +99,7 @@ async fn footer_column(cx: &Cx, title: &str, child: Child<'_>) -> Result<impl Vi
 #[component]
 async fn footer_link(
     cx: &Cx,
-    href: impl AttributeValueViewParts + Send,
+    href: impl AttributeValueFragment + Send,
     label: &str,
 ) -> Result<impl View> {
     Ok(view! { <li><a href=(href) class="hover:text-white">(label)</a></li> })

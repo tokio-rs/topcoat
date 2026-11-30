@@ -5,7 +5,7 @@ use icu_decimal::{
 };
 use topcoat_core::context::Cx;
 #[cfg(feature = "view")]
-use topcoat_view::{AttributeValueViewParts, NodeViewParts, PartsWriter};
+use topcoat_view::{AttributeValueFragment, Formatter, NodeFragment};
 
 use crate::{Locale, try_locale};
 
@@ -230,21 +230,21 @@ from_numbers!(i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64);
 
 /// Displays the number as text in a view.
 #[cfg(feature = "view")]
-impl NodeViewParts for Number {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self.resolve(cx));
+impl NodeFragment for Number {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.resolve(cx));
     }
 }
 
 /// Displays the number in an attribute value, as in `value=(Number::new(1.5))`.
 #[cfg(feature = "view")]
-impl AttributeValueViewParts for Number {
+impl AttributeValueFragment for Number {
     fn attribute_present(&self) -> bool {
         true
     }
 
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self.resolve(cx));
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.resolve(cx));
     }
 }
 

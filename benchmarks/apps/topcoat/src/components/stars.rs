@@ -1,7 +1,7 @@
 use topcoat::{
     Result,
     context::Cx,
-    view::{AttributeValueViewParts, StaticClass, View, class, component, view},
+    view::{AttributeValueFragment, StaticClass, View, class, component, view},
 };
 
 /// The size of a star row.
@@ -29,7 +29,7 @@ impl StarSize {
 pub async fn stars(
     cx: &Cx,
     filled: u32,
-    rating: impl AttributeValueViewParts + Send,
+    rating: impl AttributeValueFragment + Send,
     size: StarSize,
 ) -> Result<impl View> {
     Ok(view! {

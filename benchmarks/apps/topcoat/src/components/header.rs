@@ -3,7 +3,7 @@ use topcoat::{
     context::Cx,
     router::href,
     runtime::{Signal, signal},
-    view::{AttributeValueViewParts, View, component, view},
+    view::{AttributeValueFragment, View, component, view},
 };
 
 use super::icons::{self, icon, logo};
@@ -110,7 +110,7 @@ pub async fn header(cx: &Cx, cart: &Signal<u32>) -> Result<impl View> {
 #[component]
 async fn nav_link(
     cx: &Cx,
-    href: impl AttributeValueViewParts + Send,
+    href: impl AttributeValueFragment + Send,
     label: &str,
 ) -> Result<impl View> {
     Ok(view! {

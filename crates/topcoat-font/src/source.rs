@@ -112,20 +112,18 @@ impl From<topcoat_asset::Asset> for FontSourceUrl {
 }
 
 #[cfg(feature = "view")]
-impl topcoat_view::AttributeValueViewParts for FontSourceUrl {
+impl topcoat_view::AttributeValueFragment for FontSourceUrl {
     fn attribute_present(&self) -> bool {
         true
     }
 
-    fn into_view_parts(
-        self,
-        cx: &topcoat_core::context::Cx,
-        parts: &mut topcoat_view::PartsWriter<'_>,
-    ) {
+    fn fmt(self, cx: &topcoat_core::context::Cx, f: &mut topcoat_view::Formatter<'_>) {
+        use topcoat_view::AttributeValueFragment;
+
         match self {
-            Self::Str(inner) => inner.into_view_parts(cx, parts),
+            Self::Str(inner) => AttributeValueFragment::fmt(inner, cx, f),
             #[cfg(feature = "asset")]
-            Self::Asset(inner) => inner.into_view_parts(cx, parts),
+            Self::Asset(inner) => AttributeValueFragment::fmt(inner, cx, f),
         }
     }
 }

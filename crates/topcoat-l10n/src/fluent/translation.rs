@@ -2,7 +2,7 @@ use std::{borrow::Cow, hint};
 
 use topcoat_core::{context::Cx, cursor::ConstReader};
 #[cfg(feature = "view")]
-use topcoat_view::{AttributeValueViewParts, NodeViewParts, PartsWriter};
+use topcoat_view::{AttributeValueFragment, Formatter, NodeFragment};
 
 use crate::{Argument, Locale, Namespace, RawTranslation, try_locale};
 
@@ -87,34 +87,26 @@ impl<'a> Translation<'a> {
         text
     }
 
-    /// Resolves the translation and appends its escaped text to the view.
-    #[cfg(feature = "view")]
-    fn push(&self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        match self.resolve(cx) {
-            Cow::Borrowed(text) => parts.push_static_str(text),
-            Cow::Owned(text) => parts.push_string(text),
-        };
-    }
 }
 
 /// Displays a translation as escaped text in a view.
 #[cfg(feature = "view")]
-impl NodeViewParts for Translation<'_> {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push(cx, parts);
+impl NodeFragment for Translation<'_> {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.resolve(cx));
     }
 }
 
 /// Displays a translation in an attribute value, as in
 /// `placeholder=(t!(login-input.placeholder))`.
 #[cfg(feature = "view")]
-impl AttributeValueViewParts for Translation<'_> {
+impl AttributeValueFragment for Translation<'_> {
     fn attribute_present(&self) -> bool {
         true
     }
 
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push(cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.resolve(cx));
     }
 }
 
@@ -280,8 +272,8 @@ greeting = Hallo, { $name }!
         assert!(matches!(title().resolve(&cx), Cow::Borrowed(_)));
     }
 
-    async fn render(view: impl View, cx: &Cx) -> String {
-        view.single().await.unwrap().render(cx)
+    async fn render(view: impl View) -> String {
+        view.single().await.unwrap().html
     }
 
     #[tokio::test]
@@ -291,7 +283,7 @@ greeting = Hallo, { $name }!
             Box::new([("name", Argument::from("<b>"))]),
         );
         let cx = &Cx::new().with(locale!("en"));
-        let html = render(view! { <p>(greeting)</p> }, cx).await;
+        let html = render(view! { <p>(greeting)</p> }).await;
         assert_eq!(html, "<p>Hello, \u{2068}&lt;b&gt;\u{2069}!</p>");
     }
 
@@ -302,7 +294,7 @@ greeting = Hallo, { $name }!
             Box::new([]),
         );
         let cx = &Cx::new().with(locale!("en"));
-        let html = render(view! { <input placeholder=(placeholder)> }, cx).await;
+        let html = render(view! { <input placeholder=(placeholder)> }).await;
         assert_eq!(html, r#"<input placeholder="Your name">"#);
     }
 }

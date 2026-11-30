@@ -1,63 +1,63 @@
 use topcoat_core::context::Cx;
-use topcoat_view::{AttributeValueViewParts, NodeViewParts, PartsWriter};
+use topcoat_view::{AttributeValueFragment, Formatter, NodeFragment};
 
 use crate::{Direction, LanguageIdentifier, Locale};
 
-impl AttributeValueViewParts for Direction {
+impl AttributeValueFragment for Direction {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str(self.as_promoted_str());
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(self.as_str());
     }
 }
 
-impl AttributeValueViewParts for &LanguageIdentifier {
+impl AttributeValueFragment for &LanguageIdentifier {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self.to_string());
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.to_string());
     }
 }
 
-impl AttributeValueViewParts for LanguageIdentifier {
+impl AttributeValueFragment for LanguageIdentifier {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        AttributeValueViewParts::into_view_parts(&self, cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        AttributeValueFragment::fmt(&self, cx, f);
     }
 }
 
 /// Lets a type and references to it render as view text through
 /// [`Display`](std::fmt::Display).
-macro_rules! impl_node_view_parts {
+macro_rules! impl_node_fragment {
     ($ty:ty) => {
-        impl NodeViewParts for &$ty {
+        impl NodeFragment for &$ty {
             #[inline]
-            fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-                parts.push_string(self.to_string());
+            fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+                f.write_str(&self.to_string());
             }
         }
 
-        impl NodeViewParts for $ty {
+        impl NodeFragment for $ty {
             #[inline]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-                NodeViewParts::into_view_parts(&self, cx, parts);
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+                NodeFragment::fmt(&self, cx, f);
             }
         }
     };
 }
 
-impl_node_view_parts!(LanguageIdentifier);
-impl_node_view_parts!(Locale);
+impl_node_fragment!(LanguageIdentifier);
+impl_node_fragment!(Locale);

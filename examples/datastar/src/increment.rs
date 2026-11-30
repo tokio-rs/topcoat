@@ -32,7 +32,7 @@ pub(crate) async fn increment(
     // One event updates the counter signal, the other appends the log entry.
     let events = stream::iter([
         PatchSignals::json(&Counter { count }).map(Into::into),
-        Ok(PatchElements::new(entry.render(cx))
+        Ok(PatchElements::new(entry.html)
             .selector("#log")
             .mode(ElementPatchMode::Append)
             .into()),

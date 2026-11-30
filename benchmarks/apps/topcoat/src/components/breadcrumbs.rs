@@ -1,7 +1,7 @@
 use topcoat::{
     Result,
     context::Cx,
-    view::{AttributeValueViewParts, Child, View, component, view},
+    view::{AttributeValueFragment, Child, View, component, view},
 };
 
 use super::icons::{self, icon};
@@ -27,7 +27,7 @@ pub async fn breadcrumbs(cx: &Cx, current: &str, child: Child<'_>) -> Result<imp
 #[component]
 pub async fn crumb(
     cx: &Cx,
-    href: impl AttributeValueViewParts + Send,
+    href: impl AttributeValueFragment + Send,
     label: &str,
 ) -> Result<impl View> {
     Ok(view! {
