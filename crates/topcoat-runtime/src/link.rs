@@ -5,7 +5,7 @@ use topcoat_core::{
     context::{Cx, try_context},
     error::Result,
 };
-use topcoat_view::{AttributeValueViewParts, Attributes, Child, View};
+use topcoat_view::{AttributeValueFragment, Attributes, Child, View};
 use topcoat_view_macro::{component, view};
 
 /// Enables runtime navigation on an anchor and sets its prefetch mode.
@@ -71,7 +71,7 @@ pub fn prefetch_mode(cx: &Cx) -> PrefetchMode {
 #[must_use]
 pub fn link_attrs(
     cx: &Cx,
-    href: impl AttributeValueViewParts,
+    href: impl AttributeValueFragment,
     prefetch: PrefetchMode,
 ) -> Attributes {
     let mut attrs = Attributes::with_capacity(2);
@@ -99,7 +99,7 @@ pub async fn link<H>(
     child: Child<'_>,
 ) -> Result<impl View>
 where
-    H: AttributeValueViewParts + Send,
+    H: AttributeValueFragment + Send,
 {
     let prefetch = prefetch.unwrap_or_else(|| prefetch_mode(cx));
     attrs.extend(link_attrs(cx, href, prefetch));
@@ -130,7 +130,7 @@ mod tests {
     }
 
     fn render(view: impl View) -> String {
-        block_on(view.single()).unwrap().render(&Cx::new())
+        block_on(view.single()).unwrap().html
     }
 
     #[test]

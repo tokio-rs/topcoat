@@ -1,13 +1,11 @@
 use std::{
     pin::Pin,
-    task::{Context, Poll, ready},
+    task::{Context, Poll},
 };
 
 use pin_project_lite::pin_project;
-use topcoat_core::{context::Cx, error::Result, identity::Identity};
-use topcoat_view::{
-    NodeViewParts, PartsWriter, View, ViewFirst, ViewScope, ViewSwap, internal::Builder,
-};
+use topcoat_core::{error::Result, identity::Identity};
+use topcoat_view::{Formatter, Liveness, RegionId, Rendered, View};
 
 use crate::Js;
 
@@ -18,8 +16,7 @@ pin_project! {
     /// The markers surround the shard body's first content. Later updates
     /// from a live body pass through unchanged, so a live shard keeps
     /// streaming like any other live content.
-    pub struct ShardScope<'cx, V> {
-        cx: &'cx Cx,
+    pub struct ShardScope<V> {
         // The identity of the shard invocation, which names the scope in
         // its markers and which the browser sends back with a re-render
         // request so the shard body derives the same identities as the
@@ -33,18 +30,11 @@ pin_project! {
     }
 }
 
-impl<'cx, V> ShardScope<'cx, V> {
+impl<V> ShardScope<V> {
     #[inline]
     #[must_use]
-    pub fn new(
-        cx: &'cx Cx,
-        identity: Identity,
-        url: &'static str,
-        exprs: Vec<Js>,
-        view: V,
-    ) -> Self {
+    pub fn new(identity: Identity, url: &'static str, exprs: Vec<Js>, view: V) -> Self {
         Self {
-            cx,
             identity,
             url,
             exprs,
@@ -53,36 +43,30 @@ impl<'cx, V> ShardScope<'cx, V> {
     }
 }
 
-impl<V: View> View for ShardScope<'_, V> {
-    fn poll_first(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        scope: &mut ViewScope,
-    ) -> Poll<Result<ViewFirst>> {
-        let this = self.project();
-        let first = ready!(this.view.poll_first(cx, scope))?;
-        let identity = serde_json::to_string(&this.identity.to_string()).unwrap();
-        let content = Builder::block_in(scope, this.cx, |builder| {
-            builder.node(StartMarker {
-                url: this.url,
-                identity: &identity,
-                exprs: this.exprs,
-            });
-            builder.view(first.content);
-            builder.node(EndMarker { identity });
-        });
-        Poll::Ready(Ok(ViewFirst {
-            content,
-            live: first.live,
-        }))
+impl<V: View> View for ShardScope<V> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+        self.project().view.poll_first(cx)
     }
 
-    fn poll_swap(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        scope: &mut ViewScope,
-    ) -> Poll<Result<Option<ViewSwap>>> {
-        self.project().view.poll_swap(cx, scope)
+    fn fmt_first(self: Pin<&mut Self>) {
+        let this = self.project();
+        let identity = serde_json::to_string(&this.identity.to_string()).unwrap();
+        let start = StartMarker {
+            url: this.url,
+            identity: &identity,
+            exprs: this.exprs,
+        };
+        Rendered::write(|f| start.write(f));
+        this.view.fmt_first();
+        Rendered::write(|f| EndMarker { identity }.write(f));
+    }
+
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+        self.project().view.poll_swap(cx)
+    }
+
+    fn fmt_swap(self: Pin<&mut Self>) {
+        self.project().view.fmt_swap();
     }
 }
 
@@ -92,9 +76,8 @@ impl<V: View> View for ShardScope<'_, V> {
 /// is stable across renders, so a re-render of the enclosing content
 /// produces the same markers and the browser can keep them. Each
 /// parameter's JavaScript source is wrapped in a quoted string. The source
-/// parts are sealed with the comment context, so any `"` inside the source
-/// renders as `&quot;` and the quotes stay unambiguous delimiters on the
-/// client.
+/// is escaped for the comment, so any `"` inside the source renders as
+/// `&quot;` and the quotes stay unambiguous delimiters on the client.
 struct StartMarker<'a> {
     url: &'static str,
     /// The identity as a JSON string, quotes included.
@@ -102,26 +85,25 @@ struct StartMarker<'a> {
     exprs: &'a [Js],
 }
 
-impl NodeViewParts for StartMarker<'_> {
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
+impl StartMarker<'_> {
+    fn write(self, f: &mut Formatter<'_>) {
         // <!-- ::topcoat::shard::start("<url>", "<identity>", ["<js>", ...]) -->
-        parts.push_comment(|comment| {
-            comment
-                .push_promoted_str_unescaped(&"::topcoat::shard::start(")
-                .push_string_unescaped(serde_json::to_string(self.url).unwrap())
-                .push_promoted_str_unescaped(&", ")
-                .push_string_unescaped(self.identity.to_owned())
-                .push_promoted_str_unescaped(&", [");
+        f.write_comment(|f| {
+            f.write_str_unescaped("::topcoat::shard::start(");
+            f.write_str_unescaped(&serde_json::to_string(self.url).unwrap());
+            f.write_str_unescaped(", ");
+            f.write_str_unescaped(self.identity);
+            f.write_str_unescaped(", [");
             let last = self.exprs.len().saturating_sub(1);
             for (index, expr) in self.exprs.iter().enumerate() {
-                comment.push_promoted_str_unescaped(&"\"");
-                expr.write(comment);
-                comment.push_promoted_str_unescaped(&"\"");
+                f.write_str_unescaped("\"");
+                expr.write(f);
+                f.write_str_unescaped("\"");
                 if index != last {
-                    comment.push_promoted_str_unescaped(&", ");
+                    f.write_str_unescaped(", ");
                 }
             }
-            comment.push_promoted_str_unescaped(&"])");
+            f.write_str_unescaped("])");
         });
     }
 }
@@ -132,14 +114,13 @@ struct EndMarker {
     identity: String,
 }
 
-impl NodeViewParts for EndMarker {
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
+impl EndMarker {
+    fn write(self, f: &mut Formatter<'_>) {
         // <!-- ::topcoat::shard::end("<identity>") -->
-        parts.push_comment(|comment| {
-            comment
-                .push_promoted_str_unescaped(&"::topcoat::shard::end(")
-                .push_string_unescaped(self.identity)
-                .push_promoted_str_unescaped(&")");
+        f.write_comment(|f| {
+            f.write_str_unescaped("::topcoat::shard::end(");
+            f.write_str_unescaped(&self.identity);
+            f.write_str_unescaped(")");
         });
     }
 }

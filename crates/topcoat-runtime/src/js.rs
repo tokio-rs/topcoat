@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use serde::Serialize;
 use topcoat_core::context::Cx;
-use topcoat_view::{AttributeValueViewParts, PartsWriter};
+use topcoat_view::{AttributeValueFragment, Formatter};
 
 /// JavaScript source and captured values for a runtime expression.
 ///
@@ -60,25 +60,17 @@ impl Js {
         source
     }
 
-    /// Writes the source through `parts`, sealed for the writer's current
-    /// context: a marker comment's body or a double-quoted attribute value.
-    pub(crate) fn write(&self, parts: &mut PartsWriter<'_>) {
+    /// Writes the source to `f`, escaped for the position `f` is in: the
+    /// body of a marker comment or a double-quoted attribute value.
+    pub(crate) fn write(&self, f: &mut Formatter<'_>) {
         for part in &self.parts {
             match part {
-                JsPart::Source(Cow::Borrowed(js)) => {
-                    parts.push_static_str(js);
-                }
-                JsPart::Source(Cow::Owned(js)) => {
-                    parts.push_str(js);
-                }
-                JsPart::Raw(js) => {
-                    parts.push_static_str_unescaped(js);
-                }
+                JsPart::Source(js) => f.write_str(js),
+                JsPart::Raw(js) => f.write_str_unescaped(js),
                 JsPart::Surrogate(json) => {
-                    parts
-                        .push_promoted_str_unescaped(&"cx.hydrate(")
-                        .push_str(json)
-                        .push_promoted_str_unescaped(&")");
+                    f.write_str_unescaped("cx.hydrate(");
+                    f.write_str(json);
+                    f.write_str_unescaped(")");
                 }
             }
         }
@@ -87,15 +79,15 @@ impl Js {
 
 /// The source as the value of a `data-topcoat-*` attribute, like an event
 /// handler or a bind expression.
-impl AttributeValueViewParts for Js {
+impl AttributeValueFragment for Js {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.write(parts);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        self.write(f);
     }
 }
 

@@ -1,6 +1,6 @@
 use topcoat_core::context::Cx;
 use topcoat_view::{
-    Attribute, AttributeKeyViewParts, AttributeValueViewParts, AttributeViewParts, PartsWriter,
+    Attribute, AttributeFragment, AttributeKeyFragment, AttributeValueFragment, Formatter,
     Unescaped,
 };
 
@@ -19,13 +19,13 @@ impl<K, V> BindAttribute<K, V> {
     }
 }
 
-impl<K, V> AttributeViewParts for BindAttribute<K, V>
+impl<K, V> AttributeFragment for BindAttribute<K, V>
 where
-    K: AttributeKeyViewParts + Clone,
-    V: AttributeValueViewParts,
+    K: AttributeKeyFragment + Clone,
+    V: AttributeValueFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         let Expr {
             evaluated,
             js,
@@ -33,15 +33,15 @@ where
         } = self.value;
 
         if is_static {
-            Attribute::new(self.key, evaluated).into_view_parts(cx, parts);
+            Attribute::new(self.key, evaluated).fmt(cx, f);
             return;
         }
 
-        Attribute::new(self.key.clone(), evaluated).into_view_parts(cx, parts);
+        Attribute::new(self.key.clone(), evaluated).fmt(cx, f);
         Attribute::new(
             (Unescaped::new_unchecked("data-topcoat-bind:"), self.key),
             js,
         )
-        .into_view_parts(cx, parts);
+        .fmt(cx, f);
     }
 }

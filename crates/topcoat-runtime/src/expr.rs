@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use serde::Serialize;
 use topcoat_core::context::Cx;
-use topcoat_view::{NodeViewParts, PartsWriter};
+use topcoat_view::{Formatter, NodeFragment};
 
 use crate::{Js, Surrogate, Surrogated};
 
@@ -103,30 +103,28 @@ where
     }
 }
 
-impl<T> NodeViewParts for Expr<T>
+impl<T> NodeFragment for Expr<T>
 where
-    T: NodeViewParts,
+    T: NodeFragment,
 {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if self.is_static {
-            self.evaluated.into_view_parts(cx, parts);
+            self.evaluated.fmt(cx, f);
             return;
         }
 
         // <!-- ::topcoat::expr::start("<js>") -->
         //
-        // The comment context seals the source, so a `"` inside it renders
+        // The source is escaped for the comment, so a `"` inside it renders
         // as `&quot;` and the quotes stay unambiguous delimiters on the
         // client.
-        parts.push_comment(|comment| {
-            comment.push_promoted_str_unescaped(&"::topcoat::expr::start(\"");
-            self.js.write(comment);
-            comment.push_promoted_str_unescaped(&"\")");
+        f.write_comment(|f| {
+            f.write_str_unescaped("::topcoat::expr::start(\"");
+            self.js.write(f);
+            f.write_str_unescaped("\")");
         });
-        self.evaluated.into_view_parts(cx, parts);
-        parts.push_comment(|comment| {
-            comment.push_promoted_str_unescaped(&"::topcoat::expr::end");
-        });
+        self.evaluated.fmt(cx, f);
+        f.write_comment(|f| f.write_str_unescaped("::topcoat::expr::end"));
     }
 }
 
