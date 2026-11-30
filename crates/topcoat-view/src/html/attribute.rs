@@ -9,7 +9,7 @@ pub use key::*;
 use topcoat_core::context::Cx;
 pub use value::*;
 
-use crate::{HtmlContext, Formatter};
+use crate::{Formatter, HtmlContext};
 
 /// A single HTML attribute.
 ///
@@ -29,7 +29,7 @@ impl<K, V> Attribute<K, V> {
     }
 }
 
-/// Converts one or more attributes into view parts.
+/// One or more attributes that can be spread into an element.
 ///
 /// Implement this trait to spread a type's attributes into an element in
 /// [`view!`](https://docs.rs/topcoat/latest/topcoat/view/macro.view.html):
@@ -45,10 +45,10 @@ impl<K, V> Attribute<K, V> {
 /// # }
 /// ```
 ///
-/// The emitted view parts must contain a leading space for each attribute to separate them from
-/// the element name or preceding attributes.
+/// Each attribute must be written with a leading space to separate it from the element name or
+/// preceding attributes.
 pub trait AttributeFragment {
-    /// Appends zero or more attributes to the view being built.
+    /// Writes zero or more attributes.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
@@ -138,11 +138,12 @@ impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::internal::Builder;
+    use crate::Rendered;
 
     fn render(attribute: impl AttributeFragment) -> String {
-        let cx = Cx::new();
-        Builder::build(&cx, |b| b.attributes(attribute)).render(&cx)
+        let mut out = Rendered::default();
+        attribute.fmt(&Cx::new(), &mut Formatter::new(&mut out));
+        out.html
     }
 
     #[test]

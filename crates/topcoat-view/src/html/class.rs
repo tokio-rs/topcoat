@@ -2,9 +2,9 @@ use std::borrow::Cow;
 
 use topcoat_core::context::Cx;
 
-use crate::{AttributeValueFragment, Formatter, PromotedStr, StaticStr, Unescaped};
+use crate::{AttributeValueFragment, Formatter, Unescaped};
 
-/// Converts a value used as a class list entry into view parts.
+/// A value that can be written as a class list entry.
 ///
 /// Implement this trait to use a type in
 /// [`class!`](https://docs.rs/topcoat/latest/topcoat/view/macro.class.html)
@@ -19,7 +19,7 @@ pub trait ClassFragment {
     /// space.
     fn is_present(&self) -> bool;
 
-    /// Appends this value to the class list being built.
+    /// Writes this class list entry.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
@@ -56,6 +56,18 @@ impl ClassFragment for &String {
     #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         ClassFragment::fmt(self.as_str(), cx, f);
+    }
+}
+
+impl ClassFragment for Unescaped<&'static str> {
+    #[inline]
+    fn is_present(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(self.0);
     }
 }
 
@@ -125,15 +137,15 @@ where
 ///
 /// Absent entries are skipped without producing a separator.
 pub struct ClassWriter<'a, 'b> {
-    parts: &'b mut Formatter<'a>,
+    f: &'b mut Formatter<'a>,
     first: bool,
 }
 
 impl<'a, 'b> ClassWriter<'a, 'b> {
-    /// Creates a writer over `parts` with no entries written yet.
+    /// Creates a writer over `f` with no entries written yet.
     #[inline]
-    pub(crate) fn new(parts: &'b mut Formatter<'a>) -> Self {
-        Self { parts, first: true }
+    pub(crate) fn new(f: &'b mut Formatter<'a>) -> Self {
+        Self { f, first: true }
     }
 
     /// Appends an entry, separated from the previous entry by a single
@@ -145,9 +157,9 @@ impl<'a, 'b> ClassWriter<'a, 'b> {
     pub fn entry(&mut self, cx: &Cx, value: impl ClassFragment) -> &mut Self {
         if value.is_present() {
             if !self.first {
-                self.parts.push_promoted_str(&" ");
+                self.f.write_str_unescaped(" ");
             }
-            value.fmt(cx, self.parts);
+            value.fmt(cx, self.f);
             self.first = false;
         }
         self
@@ -292,7 +304,7 @@ where
 
     #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
-        self.0.write_entries(cx, &mut ClassWriter::new(parts));
+        self.0.write_entries(cx, &mut ClassWriter::new(f));
     }
 }
 
@@ -310,7 +322,7 @@ where
         // The surrounding class list has already written any separator for
         // this entry, so the nested list starts fresh and only separates its
         // own entries.
-        self.0.write_entries(cx, &mut ClassWriter::new(parts));
+        self.0.write_entries(cx, &mut ClassWriter::new(f));
     }
 }
 
@@ -324,16 +336,19 @@ where
 ///
 /// const BUTTON: StaticClass = class!("btn btn-lg rounded");
 /// ```
-pub type StaticClass = Class<Unescaped<PromotedStr>>;
+pub type StaticClass = Class<Unescaped<&'static str>>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AttributeValue, Attributes, internal::Builder};
+    use crate::{AttributeValue, Attributes, HtmlContext, Rendered};
 
     fn render(class: Class<impl ClassEntries>) -> String {
-        let cx = Cx::new();
-        Builder::build(&cx, |b| b.attribute_value(class)).render(&cx)
+        let mut out = Rendered::default();
+        Formatter::new(&mut out).in_context(HtmlContext::AttributeValue, |f| {
+            AttributeValueFragment::fmt(class, &Cx::new(), f);
+        });
+        out.html
     }
 
     #[test]
@@ -446,46 +461,22 @@ mod tests {
     }
 
     #[test]
-    fn promoted_and_static_entries_render_with_separators() {
-        let class = Class((PromotedStr(&"btn"), StaticStr("btn-lg")));
-        assert_eq!(render(class), "btn btn-lg");
-    }
-
-    #[test]
-    fn empty_promoted_and_static_entries_are_skipped_without_a_separator() {
-        let class = Class((StaticStr("a"), PromotedStr(&""), StaticStr(""), "b"));
-        assert!(class.attribute_present());
-        assert_eq!(render(class), "a b");
-    }
-
-    #[test]
-    fn promoted_and_static_entries_are_escaped_for_the_attribute_value_position() {
-        let class = Class((PromotedStr(&"a\"b"), StaticStr("c\"d")));
-        assert_eq!(render(class), "a&quot;b c&quot;d");
-    }
-
-    #[test]
     fn unescaped_entries_render_verbatim() {
         let class = Class((
-            Unescaped::new_unchecked(PromotedStr(&"a&quot;b")),
-            Unescaped::new_unchecked(StaticStr("c&amp;d")),
+            Unescaped::new_unchecked("a&quot;b"),
+            Unescaped::new_unchecked("c&amp;d"),
         ));
         assert_eq!(render(class), "a&quot;b c&amp;d");
     }
 
     #[test]
     fn empty_unescaped_entries_are_skipped_without_a_separator() {
-        let class = Class((
-            "a",
-            Unescaped::new_unchecked(PromotedStr(&"")),
-            Unescaped::new_unchecked(StaticStr("")),
-            "b",
-        ));
+        let class = Class(("a", Unescaped::new_unchecked(""), "b"));
         assert_eq!(render(class), "a b");
     }
 
     #[test]
-    fn borrowed_cow_entries_render_without_reallocating() {
+    fn cow_entries_render_with_separators() {
         let class = Class((
             Cow::Borrowed("static"),
             Cow::<'static, str>::Owned("owned".to_owned()),

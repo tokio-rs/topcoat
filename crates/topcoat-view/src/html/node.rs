@@ -4,9 +4,9 @@ use std::borrow::Cow;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use topcoat_core::context::Cx;
 
-use crate::{Formatter, PromotedStr, StaticStr, Unescaped, buffer::ViewHandle};
+use crate::{Formatter, Rendered, Unescaped};
 
-/// Converts a value used in node position into view parts.
+/// A value that can be written in node position.
 ///
 /// Implement this trait to interpolate a type as content in
 /// [`view!`](https://docs.rs/topcoat/latest/topcoat/view/macro.view.html):
@@ -22,7 +22,7 @@ use crate::{Formatter, PromotedStr, StaticStr, Unescaped, buffer::ViewHandle};
 /// # }
 /// ```
 pub trait NodeFragment {
-    /// Appends this value to the view being built.
+    /// Writes this value.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
@@ -32,10 +32,18 @@ impl NodeFragment for () {
     fn fmt(self, _cx: &Cx, _f: &mut Formatter<'_>) {}
 }
 
-impl NodeFragment for ViewHandle {
+/// Writes the HTML verbatim and declares its status code and headers.
+impl NodeFragment for Rendered {
     #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
-        parts.push_view_handle(self);
+        f.write_str_unescaped(&self.html);
+        #[cfg(feature = "http")]
+        {
+            if let Some(status_code) = self.status_code {
+                f.write_status_code(status_code);
+            }
+            f.write_headers(self.headers);
+        }
     }
 }
 
@@ -76,7 +84,13 @@ impl_primitive!(u128, write_u128, ref);
 impl_primitive!(usize, write_usize, ref);
 impl_primitive!(f32, write_f32, ref);
 impl_primitive!(f64, write_f64, ref);
-impl_primitive!(String, write_string);
+
+impl NodeFragment for String {
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
+    }
+}
 
 impl NodeFragment for Cow<'static, str> {
     #[inline]

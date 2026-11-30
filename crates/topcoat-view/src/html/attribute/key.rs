@@ -5,9 +5,9 @@ use std::{
 
 use topcoat_core::context::Cx;
 
-use crate::{Captured, HtmlContext, Formatter, PromotedStr, StaticStr, Unescaped};
+use crate::{Captured, Formatter, HtmlContext, Unescaped};
 
-/// Converts a value used as an attribute key into view parts.
+/// A value that can be written as an attribute key.
 ///
 /// Implement this trait to use a type as a dynamic attribute name in
 /// [`view!`](https://docs.rs/topcoat/latest/topcoat/view/macro.view.html):
@@ -23,7 +23,7 @@ use crate::{Captured, HtmlContext, Formatter, PromotedStr, StaticStr, Unescaped}
 /// # }
 /// ```
 pub trait AttributeKeyFragment {
-    /// Appends this attribute key to the view being built.
+    /// Writes this attribute key.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 

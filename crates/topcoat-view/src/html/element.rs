@@ -1,8 +1,8 @@
 use topcoat_core::context::Cx;
 
-use crate::{Formatter, PromotedStr, StaticStr, Unescaped};
+use crate::{Formatter, Unescaped};
 
-/// Converts a value used as an element name into view parts.
+/// A value that can be written as an element name.
 ///
 /// Implement this trait to use a type as a dynamic element name in
 /// [`view!`](https://docs.rs/topcoat/latest/topcoat/view/macro.view.html):
@@ -18,7 +18,7 @@ use crate::{Formatter, PromotedStr, StaticStr, Unescaped};
 /// # }
 /// ```
 pub trait ElementNameFragment {
-    /// Appends this element name to the view being built.
+    /// Writes this element name.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 

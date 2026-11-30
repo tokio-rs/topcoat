@@ -2,11 +2,9 @@ use std::borrow::Cow;
 
 use topcoat_core::context::Cx;
 
-use crate::{
-    Captured, ClassFragment, HtmlContext, Formatter, PromotedStr, StaticStr, Unescaped,
-};
+use crate::{Captured, ClassFragment, Formatter, HtmlContext, Unescaped};
 
-/// Converts a value used as an attribute value into view parts.
+/// A value that can be written as an attribute value.
 ///
 /// Implement this trait to use a type as an attribute value in
 /// [`view!`](https://docs.rs/topcoat/latest/topcoat/view/macro.view.html):
@@ -36,7 +34,7 @@ pub trait AttributeValueFragment {
     /// [boolean HTML attributes]: https://developer.mozilla.org/en-US/docs/Glossary/Boolean/HTML
     fn attribute_present(&self) -> bool;
 
-    /// Appends this attribute value to the view being built.
+    /// Writes this attribute value.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
@@ -86,7 +84,18 @@ impl_primitive!(u128, write_u128, ref);
 impl_primitive!(usize, write_usize, ref);
 impl_primitive!(f32, write_f32, ref);
 impl_primitive!(f64, write_f64, ref);
-impl_primitive!(String, write_string);
+
+impl AttributeValueFragment for String {
+    #[inline]
+    fn attribute_present(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
+    }
+}
 
 impl AttributeValueFragment for Cow<'static, str> {
     #[inline]

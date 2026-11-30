@@ -12,8 +12,8 @@ mod props;
 mod region;
 mod rendered;
 mod scope;
-mod string;
 pub mod svg;
+mod unescaped;
 mod view;
 
 pub use buffer::*;
@@ -28,7 +28,7 @@ pub use props::*;
 pub use region::*;
 pub use rendered::*;
 pub use scope::*;
-pub use string::*;
+pub use unescaped::*;
 pub use view::*;
 
 /// Macro helpers to shorten the generated source code.
