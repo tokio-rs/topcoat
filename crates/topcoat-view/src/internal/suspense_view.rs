@@ -149,20 +149,10 @@ mod tests {
     use super::*;
     use crate::{
         Hoist, HoistView,
-        internal::testing::{Fails, Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region},
+        internal::testing::{
+            Fails, Leaf, fmt_first, fmt_swap, marked, poll_first, poll_swap, region,
+        },
     };
-
-    /// Returns `content` between the markers of `region`.
-    fn marked(region: RegionId, content: &str) -> String {
-        Rendered::capture(|| {
-            Rendered::write(|f| {
-                f.write_region_start(region);
-                f.write_str(content);
-                f.write_region_end(region);
-            });
-        })
-        .html
-    }
 
     /// A view that is pending on its first poll. On its second it is ready
     /// with the content `c`, or fails.
