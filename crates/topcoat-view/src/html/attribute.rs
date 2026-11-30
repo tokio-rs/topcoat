@@ -7,7 +7,7 @@ pub use key::*;
 use topcoat_core::context::Cx;
 pub use value::*;
 
-use crate::{Formatter, HtmlContext};
+use crate::Formatter;
 
 /// A single HTML attribute.
 ///
@@ -58,13 +58,9 @@ where
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if self.value.attribute_present() {
             f.write_str_unescaped(" ");
-            f.in_context(HtmlContext::AttributeKey, |f| {
-                self.key.fmt(cx, f);
-            });
+            f.attribute_key(cx, self.key);
             f.write_str_unescaped("=\"");
-            f.in_context(HtmlContext::AttributeValue, |f| {
-                self.value.fmt(cx, f);
-            });
+            f.attribute_value(cx, self.value);
             f.write_str_unescaped("\"");
         }
     }

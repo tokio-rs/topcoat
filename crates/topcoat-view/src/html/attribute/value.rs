@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use topcoat_core::context::Cx;
 
-use crate::{ClassFragment, Formatter, HtmlContext, Rendered, Unescaped};
+use crate::{ClassFragment, Formatter, Rendered, Unescaped};
 
 /// A value that can be written as an attribute value.
 ///
@@ -269,7 +269,7 @@ impl AttributeValue {
             return Self::absent();
         }
         let mut out = Rendered::default();
-        Formatter::new(&mut out).in_context(HtmlContext::AttributeValue, |f| value.fmt(cx, f));
+        Formatter::new(&mut out).attribute_value(cx, value);
         Self(Some(out.html))
     }
 
@@ -354,9 +354,7 @@ mod tests {
     /// Returns what `value` writes in attribute value position.
     fn written(value: &AttributeValue) -> String {
         let mut out = Rendered::default();
-        Formatter::new(&mut out).in_context(HtmlContext::AttributeValue, |f| {
-            AttributeValueFragment::fmt(value, &Cx::new(), f);
-        });
+        Formatter::new(&mut out).attribute_value(&Cx::new(), value);
         out.html
     }
 

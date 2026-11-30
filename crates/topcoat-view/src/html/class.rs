@@ -341,13 +341,11 @@ pub type StaticClass = Class<Unescaped<&'static str>>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AttributeValue, Attributes, HtmlContext, Rendered};
+    use crate::{AttributeValue, Attributes, Rendered};
 
     fn render(class: Class<impl ClassEntries>) -> String {
         let mut out = Rendered::default();
-        Formatter::new(&mut out).in_context(HtmlContext::AttributeValue, |f| {
-            AttributeValueFragment::fmt(class, &Cx::new(), f);
-        });
+        Formatter::new(&mut out).attribute_value(&Cx::new(), class);
         out.html
     }
 

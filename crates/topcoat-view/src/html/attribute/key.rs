@@ -2,7 +2,7 @@ use std::borrow::Borrow;
 
 use topcoat_core::context::Cx;
 
-use crate::{Formatter, HtmlContext, Rendered, Unescaped};
+use crate::{Formatter, Rendered, Unescaped};
 
 /// A value that can be written as an attribute key.
 ///
@@ -113,7 +113,7 @@ impl AttributeKey {
     #[track_caller]
     pub(crate) fn capture(cx: &Cx, key: impl AttributeKeyFragment) -> Self {
         let mut out = Rendered::default();
-        Formatter::new(&mut out).in_context(HtmlContext::AttributeKey, |f| key.fmt(cx, f));
+        Formatter::new(&mut out).attribute_key(cx, key);
         Self(out.html)
     }
 
@@ -159,9 +159,7 @@ mod tests {
     /// Returns what `key` writes in attribute key position.
     fn written(key: &AttributeKey) -> String {
         let mut out = Rendered::default();
-        Formatter::new(&mut out).in_context(HtmlContext::AttributeKey, |f| {
-            key.fmt(&Cx::new(), f);
-        });
+        Formatter::new(&mut out).attribute_key(&Cx::new(), key);
         out.html
     }
 

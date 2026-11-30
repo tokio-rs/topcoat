@@ -1,5 +1,4 @@
 mod block_view;
-mod builder;
 mod capture;
 mod children;
 mod either_view;
@@ -11,7 +10,6 @@ mod suspense_view;
 mod then_view;
 
 pub use block_view::*;
-pub use builder::*;
 pub use capture::*;
 pub use children::*;
 pub use either_view::*;

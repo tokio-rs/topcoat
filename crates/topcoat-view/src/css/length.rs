@@ -2,7 +2,7 @@ use std::fmt::{self, Display};
 
 use topcoat_core::context::Cx;
 
-use crate::{AttributeValueViewParts, PartsWriter};
+use crate::{AttributeValueFragment, Formatter};
 
 /// A CSS length unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -530,21 +530,21 @@ impl From<f32> for Length {
     }
 }
 
-impl AttributeValueViewParts for Length {
+impl AttributeValueFragment for Length {
     fn attribute_present(&self) -> bool {
         true
     }
 
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_f32(self.value);
-        parts.push_static_str_unescaped(self.unit.as_str());
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_f32(self.value);
+        f.write_str_unescaped(self.unit.as_str());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::internal::Builder;
+    use crate::Rendered;
 
     /// Every unit constructor paired with its rendered form. The numeric value
     /// is the same across cases so each assertion focuses on the unit suffix.
@@ -600,9 +600,10 @@ mod tests {
         (Length::cqmax(2.0), "2cqmax"),
     ];
 
-    fn render(value: impl AttributeValueViewParts) -> String {
-        let cx = Cx::new();
-        Builder::build(&cx, |b| b.attribute_value(value)).render(&cx)
+    fn render(value: impl AttributeValueFragment) -> String {
+        let mut out = Rendered::default();
+        Formatter::new(&mut out).attribute_value(&Cx::new(), value);
+        out.html
     }
 
     #[test]

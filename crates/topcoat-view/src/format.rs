@@ -3,8 +3,12 @@ use std::fmt::Write;
 
 #[cfg(feature = "http")]
 use http::{HeaderMap, StatusCode};
+use topcoat_core::context::Cx;
 
-use crate::{HtmlContext, RegionId, Rendered};
+use crate::{
+    AttributeFragment, AttributeKeyFragment, AttributeValueFragment, ElementNameFragment,
+    HtmlContext, NodeFragment, RegionId, Rendered,
+};
 
 macro_rules! impl_write_integer {
     ($method:ident, $ty:ty) => {
@@ -64,6 +68,44 @@ impl<'a> Formatter<'a> {
         let result = f(self);
         self.context = previous;
         result
+    }
+
+    /// Writes a value in node position.
+    #[doc(hidden)]
+    #[inline]
+    pub fn node(&mut self, cx: &Cx, value: impl NodeFragment) {
+        self.in_context(HtmlContext::Text, |f| value.fmt(cx, f));
+    }
+
+    /// Writes a value in element name position.
+    #[doc(hidden)]
+    #[inline]
+    pub fn element_name(&mut self, cx: &Cx, value: impl ElementNameFragment) {
+        self.in_context(HtmlContext::ElementName, |f| value.fmt(cx, f));
+    }
+
+    /// Writes a value in attribute key position.
+    #[doc(hidden)]
+    #[inline]
+    pub fn attribute_key(&mut self, cx: &Cx, value: impl AttributeKeyFragment) {
+        self.in_context(HtmlContext::AttributeKey, |f| value.fmt(cx, f));
+    }
+
+    /// Writes a value in attribute value position.
+    #[doc(hidden)]
+    #[inline]
+    pub fn attribute_value(&mut self, cx: &Cx, value: impl AttributeValueFragment) {
+        self.in_context(HtmlContext::AttributeValue, |f| value.fmt(cx, f));
+    }
+
+    /// Writes a value that covers whole attributes.
+    ///
+    /// The value switches between key and value position itself. Text it
+    /// writes directly is escaped as an attribute value.
+    #[doc(hidden)]
+    #[inline]
+    pub fn attributes(&mut self, cx: &Cx, value: impl AttributeFragment) {
+        self.in_context(HtmlContext::AttributeValue, |f| value.fmt(cx, f));
     }
 
     /// Writes a string, escaped for the current position.
@@ -249,6 +291,23 @@ mod tests {
         let mut out = Rendered::default();
         Formatter::new(&mut out).write_str("<b>");
         assert_eq!(out.html, "&lt;b&gt;");
+    }
+
+    #[test]
+    fn a_value_is_escaped_for_the_position_it_is_written_in() {
+        let cx = Cx::new();
+        let value = written(HtmlContext::Text, |f| f.attribute_value(&cx, "<\""));
+        assert_eq!(value, "<&quot;");
+
+        let node = written(HtmlContext::AttributeValue, |f| f.node(&cx, "<\""));
+        assert_eq!(node, "&lt;\"");
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid")]
+    fn a_name_position_checks_the_value() {
+        let cx = Cx::new();
+        written(HtmlContext::Text, |f| f.element_name(&cx, "div onclick"));
     }
 
     #[test]
