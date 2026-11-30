@@ -30,14 +30,14 @@ impl Emit for IfElse {
             then_branch.emit_captured(&Bindings::of_condition(expr), &TokenStream::new());
         let else_branch = else_branch.emit_borrowed();
 
-        body.evaluate(quote! {
-            let #ident = if #expr {
+        let view = quote! {
+            if #expr {
                 #topcoat_view::internal::EitherView::left(#then_branch)
             } else {
                 #topcoat_view::internal::EitherView::right(#else_branch)
-            };
-        });
-        body.child(Span::call_site(), &ident);
+            }
+        };
+        body.child(Span::call_site(), &ident, &view);
     }
 }
 
@@ -57,7 +57,10 @@ mod tests {
             else_branch.str_unescaped("no");
         });
         let out = rendered(builder);
-        assert!(out.contains("let __expr0 = if cond {"), "{out}");
+        assert!(
+            out.contains("let __expr0 = :: core :: pin :: pin ! (if cond {"),
+            "{out}"
+        );
         assert!(
             out.contains(
                 "EitherView :: left (:: topcoat_view :: internal :: BlockView :: new (async {"

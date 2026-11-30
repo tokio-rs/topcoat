@@ -82,8 +82,8 @@ impl Emit for Component {
         // The arguments are evaluated with the expressions around them. The
         // component itself runs in a body of its own, which owns the
         // context and the props the rendered view borrows.
-        body.evaluate(quote_spanned! {span=>
-            let #ident = {
+        let view = quote_spanned! {span=>
+            {
                 use #topcoat_view::Component;
                 let __props = #path::props_builder()#(#setters)*;
                 let cx = #topcoat_context::with_identity(
@@ -95,13 +95,18 @@ impl Emit for Component {
                         let (cx, __props) = __captured.take();
                         let cx = &cx;
                         let __props = __props #child.build();
-                        let __view = Component::render(#path::default(), cx, __props).await?;
+                        // The rendered view goes straight into its pinned
+                        // place and is driven there, so it is not copied
+                        // again.
+                        let __view = ::core::pin::pin!(
+                            Component::render(#path::default(), cx, __props).await?
+                        );
                         #topcoat_view::internal::BlockView::drive(__view).await
                     }),
                 )
-            };
-        });
-        body.child(span, &ident);
+            }
+        };
+        body.child(span, &ident, &view);
     }
 }
 

@@ -28,7 +28,7 @@ impl Emit for ExprNode {
                         #topcoat_view::internal::NodeClassify::classify(#tokens);
                 });
                 body.write(quote! { __f.node(cx, #fragment); });
-                body.child(Span::call_site(), &ident);
+                body.child(Span::call_site(), &ident, &quote! { #ident });
             }
             ExprKind::Attribute { opening } => {
                 body.evaluate(quote! { let #ident = #tokens; });

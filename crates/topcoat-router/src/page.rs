@@ -292,7 +292,8 @@ fn render<'a>(
 ) -> BoxView<'a> {
     let mut view = page.render(cx, body);
     for &layout in layouts.iter().rev() {
-        view = layout.render(cx, Slot::new(view));
+        // The view is boxed already, so the slot takes the box as it is.
+        view = layout.render(cx, Slot::from(view));
     }
     view
 }
@@ -309,7 +310,10 @@ pub(crate) fn respond_with_page(cx: &Cx, body: Body) -> RouteFuture<'_> {
     // request context and reads its page from it. The page and its layouts
     // borrow that copy, so they are driven inside the body that owns it.
     let owned = cx.clone();
-    Box::pin(async move {
+    // The box is allocated before the future is built, so the future is
+    // written into it directly. `Box::pin` builds the future first and then
+    // copies all of it.
+    Box::into_pin(Box::write(Box::new_uninit(), async move {
         let view = BlockView::new(async move {
             let handler = try_matched(&owned)
                 .and_then(|matched| matched.route)
@@ -317,11 +321,11 @@ pub(crate) fn respond_with_page(cx: &Cx, body: Body) -> RouteFuture<'_> {
             let Some(Handler::Page { page, layouts }) = handler else {
                 panic!("the request did not match a page");
             };
-            let view = render(page, layouts, &owned, body);
-            BlockView::drive(view).await
+            let mut view = render(page, layouts, &owned, body);
+            BlockView::drive(view.as_mut()).await
         });
         view.async_into_response(cx).await
-    })
+    }))
 }
 
 #[cfg(test)]

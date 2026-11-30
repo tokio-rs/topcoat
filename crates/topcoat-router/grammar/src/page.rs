@@ -156,17 +156,23 @@ impl ToTokens for Page {
                 cx: &'a #topcoat_context::Cx,
                 body: #topcoat_router::Body,
             ) -> #topcoat_view::BoxView<'a> {
-                ::std::boxed::Box::pin(#topcoat_view::HoistView::new(
-                    #topcoat_view::internal::ThenView::new(async move {
-                        #parse_request
-                        let props = <#ident as #topcoat_view::Component>::props_builder()
-                            #body_prop
-                            .build();
-                        <#ident as #topcoat_view::Component>::render(
-                            #ident, cx, props,
-                        )
-                        .await
-                    })
+                // The box is allocated before the view is built, so the view
+                // is written into it directly. `Box::pin` builds the view
+                // first and then copies all of it.
+                ::std::boxed::Box::into_pin(::std::boxed::Box::write(
+                    ::std::boxed::Box::new_uninit(),
+                    #topcoat_view::HoistView::new(
+                        #topcoat_view::internal::ThenView::new(async move {
+                            #parse_request
+                            let props = <#ident as #topcoat_view::Component>::props_builder()
+                                #body_prop
+                                .build();
+                            <#ident as #topcoat_view::Component>::render(
+                                #ident, cx, props,
+                            )
+                            .await
+                        })
+                    ),
                 ))
             }
         };

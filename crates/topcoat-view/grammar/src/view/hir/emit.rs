@@ -54,11 +54,15 @@ impl Body {
         }
     }
 
-    /// Makes the view bound to `ident` in the evaluate part a child of the
-    /// body, written at the current place of the write part.
-    pub(super) fn child(&mut self, span: Span, ident: &Ident) {
+    /// Makes the view `value` evaluates to a child of the body, bound to
+    /// `ident` in the evaluate part and written at the current place of the
+    /// write part.
+    ///
+    /// The view is built in its pinned place. Binding it first and pinning
+    /// the binding would copy all of it.
+    pub(super) fn child(&mut self, span: Span, ident: &Ident, value: &TokenStream) {
         self.evaluate(quote_spanned! {span=>
-            let #ident = ::core::pin::pin!(#ident);
+            let #ident = ::core::pin::pin!(#value);
         });
         self.write.push(Write::Child {
             index: self.children.len(),
@@ -111,8 +115,7 @@ mod tests {
     /// Adds a child view bound to a fresh identifier.
     fn add_child(body: &mut Body) {
         let ident = body.fresh_ident();
-        body.evaluate(quote! { let #ident = view(); });
-        body.child(Span::call_site(), &ident);
+        body.child(Span::call_site(), &ident, &quote! { view() });
     }
 
     #[test]

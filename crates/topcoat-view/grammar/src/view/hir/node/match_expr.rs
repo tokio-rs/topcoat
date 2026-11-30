@@ -32,12 +32,12 @@ impl Emit for MatchExpr {
             quote! { #pat #guard => #view }
         });
 
-        body.evaluate(quote! {
-            let #ident = match #expr {
+        let view = quote! {
+            match #expr {
                 #(#arms,)*
-            };
-        });
-        body.child(Span::call_site(), &ident);
+            }
+        };
+        body.child(Span::call_site(), &ident, &view);
     }
 }
 
@@ -93,7 +93,10 @@ mod tests {
             );
         });
         let out = rendered(builder);
-        assert!(out.contains("let __expr0 = match v {"), "{out}");
+        assert!(
+            out.contains("let __expr0 = :: core :: pin :: pin ! (match v {"),
+            "{out}"
+        );
         assert!(out.contains("A =>"), "{out}");
         assert!(out.contains("B if flag =>"), "{out}");
         assert!(out.contains("Children :: new ([__expr0])"), "{out}");

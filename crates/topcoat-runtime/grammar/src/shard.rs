@@ -193,11 +193,11 @@ impl ToTokens for Shard {
                         let __owned = cx.clone();
                         let __view = #topcoat_view::internal::BlockView::new(async move {
                             let cx = &__owned;
-                            let __view = #topcoat_view::HoistView::new(
+                            let __view = ::core::pin::pin!(#topcoat_view::HoistView::new(
                                 #topcoat_view::internal::ThenView::new(
                                     #ident::handler(cx, #(#value_idents),*),
                                 ),
-                            );
+                            ));
                             #topcoat_view::internal::BlockView::drive(__view).await
                         });
                         #topcoat_router::response::AsyncIntoResponse::async_into_response(

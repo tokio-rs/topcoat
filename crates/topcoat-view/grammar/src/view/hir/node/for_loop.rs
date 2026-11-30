@@ -77,9 +77,11 @@ impl Emit for ForLoop {
             .body
             .emit_captured(&Bindings::of_pattern(pat), &prelude);
 
-        body.evaluate(quote! {
-            #shared
-            let #ident = {
+        if let Some(shared) = shared {
+            body.evaluate(shared);
+        }
+        let view = quote! {
+            {
                 let mut __loop = #topcoat_view::internal::LoopView::new();
                 for #pat in #expr {
                     // The box is allocated before the iteration's view is
@@ -91,9 +93,9 @@ impl Emit for ForLoop {
                     ));
                 }
                 __loop
-            };
-        });
-        body.child(Span::call_site(), &ident);
+            }
+        };
+        body.child(Span::call_site(), &ident, &view);
     }
 }
 

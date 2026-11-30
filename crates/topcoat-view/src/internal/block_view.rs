@@ -2,7 +2,7 @@ use std::{
     cell::Cell,
     future::{Ready, poll_fn},
     mem,
-    pin::{Pin, pin},
+    pin::Pin,
     task::{Context, Poll, Waker},
 };
 
@@ -73,14 +73,15 @@ where
 impl BlockView<Ready<Result<()>>> {
     /// Makes `view` the whole content of a body.
     ///
+    /// The view is driven where it is pinned. Taking it by value would copy
+    /// all of it into this future.
+    ///
     /// The future resolves once the view is done changing.
     ///
     /// # Errors
     ///
     /// Returns the error of the view.
-    pub async fn drive(view: impl View) -> Result<()> {
-        let mut view = pin!(view);
-
+    pub async fn drive<V: View + ?Sized>(mut view: Pin<&mut V>) -> Result<()> {
         let liveness = poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
         Answer::First(liveness).give().await;
         view.as_mut().fmt_first();
@@ -152,6 +153,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
+
     use super::*;
     use crate::internal::testing::{
         Fails, Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region,
@@ -160,7 +163,7 @@ mod tests {
     #[test]
     fn a_driven_view_is_the_whole_content_of_its_body() {
         let mut view = pin!(BlockView::new(async {
-            BlockView::drive(Leaf::new("a").pending(1).live(region(1), 1)).await
+            BlockView::drive(pin!(Leaf::new("a").pending(1).live(region(1), 1))).await
         }));
         assert!(poll_first(view.as_mut()).is_pending());
         assert!(matches!(
@@ -180,7 +183,7 @@ mod tests {
     #[test]
     fn a_driven_static_view_makes_its_body_static() {
         let mut view = pin!(BlockView::new(async {
-            BlockView::drive(Leaf::new("a")).await
+            BlockView::drive(pin!(Leaf::new("a"))).await
         }));
         assert!(matches!(
             poll_first(view.as_mut()),
@@ -191,7 +194,9 @@ mod tests {
 
     #[test]
     fn a_driven_view_that_fails_fails_its_body() {
-        let mut view = pin!(BlockView::new(async { BlockView::drive(Fails).await }));
+        let mut view = pin!(BlockView::new(async {
+            BlockView::drive(pin!(Fails)).await
+        }));
         assert!(matches!(poll_first(view.as_mut()), Poll::Ready(Err(_))));
     }
 }
