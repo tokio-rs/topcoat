@@ -17,12 +17,12 @@ pub(crate) fn region(ordinal: u32) -> RegionId {
     RegionId::new(Identity::ROOT, SiteKey::new(file!(), 0, 0, ordinal))
 }
 
-/// Returns `content` between the markers of `region`.
+/// Returns the HTML `content` between the markers of `region`.
 pub(crate) fn marked(region: RegionId, content: &str) -> String {
     Rendered::capture(|| {
         Rendered::write(|f| {
             f.write_region_start(region);
-            f.write_str(content);
+            f.write_str_unescaped(content);
             f.write_region_end(region);
         });
     })
