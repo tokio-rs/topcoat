@@ -14,10 +14,7 @@ use topcoat_core::{
     context::{Cx, try_context},
     error::Result,
 };
-use topcoat_view::{
-    BoxView, Formatter, RegionId, View, ViewExt, ViewHandle, ViewScope, ViewSwap,
-    internal::MoveView,
-};
+use topcoat_view::{BoxView, Liveness, RegionId, Rendered, View, ViewExt, internal::BlockView};
 
 use crate::{
     Body, BoxError,
@@ -99,30 +96,34 @@ impl ViewResponseDelivery {
         }
     }
 
-    /// Formats a live region update as a response body chunk.
+    /// Formats an update of the live region `region` as a response body
+    /// chunk. `write` writes the replacement.
     /// For HTML, `script` contains the update script if it is still needed.
-    fn swap(self, cx: &Cx, swap: ViewSwap, script: Option<&'static str>) -> String {
-        let region = swap.region;
+    fn swap(self, region: RegionId, script: Option<&'static str>, write: impl FnOnce()) -> String {
         match self {
+            // The replacement is written between the two halves of its
+            // wrapper, so the chunk is built in one string.
             Self::Html => {
-                // Allow room for the content, its wrapper, both region ids,
-                // and the optional script.
-                let mut envelope = String::with_capacity(
-                    script.map_or(0, str::len) + swap.replacement.size_hint() + 96,
-                );
-                let mut f = Formatter::new(&mut envelope);
-                if let Some(script) = script {
-                    f.write_str(script);
-                }
-                write!(f, "<template data-topcoat-swap=\"{region}\">").unwrap();
-                swap.replacement.render_into(cx, &mut f);
-                write!(f, "</template><script>topcoat.swap(\"{region}\")</script>").unwrap();
-                envelope
+                Rendered::capture(|| {
+                    Rendered::write(|f| {
+                        if let Some(script) = script {
+                            f.write_str_unescaped(script);
+                        }
+                        f.write_str_unescaped("<template data-topcoat-swap=\"");
+                        write!(f, "{region}").expect("writing to a formatter cannot fail");
+                        f.write_str_unescaped("\">");
+                    });
+                    write();
+                    Rendered::write(|f| {
+                        f.write_str_unescaped("</template><script>topcoat.swap(\"");
+                        write!(f, "{region}").expect("writing to a formatter cannot fail");
+                        f.write_str_unescaped("\")</script>");
+                    });
+                })
+                .html
             }
             Self::Frames => {
-                let mut html = String::with_capacity(swap.replacement.size_hint());
-                swap.replacement
-                    .render_into(cx, &mut Formatter::new(&mut html));
+                let html = Rendered::capture(write).html;
                 ViewFrame::Swap {
                     region,
                     html: &html,
@@ -179,15 +180,14 @@ impl ViewFrame<'_> {
     }
 }
 
-impl IntoResponse for ViewHandle {
+impl IntoResponse for Rendered {
     fn into_response(self, cx: &Cx) -> Result<Response> {
         let delivery = view_response_delivery(cx);
-        let rendered = self.render_response(cx);
         view_response(
             cx,
-            delivery.first(rendered.html),
-            rendered.status_code,
-            rendered.headers,
+            delivery.first(self.html),
+            self.status_code,
+            self.headers,
             delivery,
         )
     }
@@ -199,7 +199,7 @@ impl AsyncIntoResponse for BoxView<'static> {
     }
 }
 
-impl<Fut> AsyncIntoResponse for MoveView<Fut>
+impl<Fut> AsyncIntoResponse for BlockView<Fut>
 where
     Fut: Future<Output = Result<()>> + Send + 'static,
 {
@@ -211,36 +211,20 @@ where
 async fn stream<V: View + Unpin + 'static>(mut view: V, cx: &Cx) -> Result<Response> {
     let delivery = view_response_delivery(cx);
     let mut pinned_view = Pin::new(&mut view);
-    let mut scope = ViewScope::new();
-    let first = poll_fn(|cx| pinned_view.as_mut().poll_first(cx, &mut scope)).await?;
-    let rendered = scope.seal(first.content).render_response(cx);
+    let liveness = poll_fn(|cx| pinned_view.as_mut().poll_first(cx)).await?;
+    let rendered = Rendered::capture(|| pinned_view.as_mut().fmt_first());
     let first_content = delivery.first(rendered.html);
-    if first.live {
-        let body = ViewBody {
-            cx: cx.clone(),
+    let body = match liveness {
+        Liveness::Live => Body::new(ViewBody {
             first: Some(first_content),
             script: (delivery == ViewResponseDelivery::Html).then_some(SWAP_SCRIPT),
             delivery,
             done: false,
-            scope,
             view,
-        };
-        view_response(
-            cx,
-            Body::new(body),
-            rendered.status_code,
-            rendered.headers,
-            delivery,
-        )
-    } else {
-        view_response(
-            cx,
-            Body::new(first_content),
-            rendered.status_code,
-            rendered.headers,
-            delivery,
-        )
-    }
+        }),
+        Liveness::Static => Body::new(first_content),
+    };
+    view_response(cx, body, rendered.status_code, rendered.headers, delivery)
 }
 
 /// Builds a response with the chosen format's content type and the view's
@@ -323,7 +307,6 @@ fn redirect_script(location: &HeaderValue) -> String {
 
 pin_project! {
     struct ViewBody<V> {
-        cx: Cx,
         first: Option<String>,
         // HTML responses send this script once, before the first update.
         script: Option<&'static str>,
@@ -331,8 +314,6 @@ pin_project! {
         // Whether the view has reported it has no further swaps. Polling a
         // view past that point resumes a future that already completed.
         done: bool,
-        // The scope the first content was polled with, kept for the swaps.
-        scope: ViewScope,
         #[pin]
         view: V,
     }
@@ -346,20 +327,18 @@ impl<V: View + 'static> http_body::Body for ViewBody<V> {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
-        let this = self.project();
+        let mut this = self.project();
         if let Some(first) = this.first.take() {
             return Poll::Ready(Some(Ok(Frame::data(first.into()))));
         }
         if *this.done {
             return Poll::Ready(None);
         }
-        match this.view.poll_swap(cx, this.scope) {
-            Poll::Ready(Ok(Some(swap))) => {
-                let swap = ViewSwap {
-                    region: swap.region,
-                    replacement: this.scope.seal(swap.replacement),
-                };
-                let chunk = this.delivery.swap(this.cx, swap, this.script.take());
+        match this.view.as_mut().poll_swap(cx) {
+            Poll::Ready(Ok(Some(region))) => {
+                let chunk = this
+                    .delivery
+                    .swap(region, this.script.take(), || this.view.fmt_swap());
                 Poll::Ready(Some(Ok(Frame::data(chunk.into()))))
             }
             Poll::Ready(Ok(None)) => {
@@ -773,9 +752,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_view_handle_response_carries_its_status_and_headers() {
+    async fn a_rendered_response_carries_its_status_and_headers() {
         let cx = &Cx::new();
-        let handle = view! {
+        let rendered = view! {
             (StatusCode::CREATED)
             ((
                 http::HeaderName::from_static("x-test"),
@@ -787,7 +766,7 @@ mod tests {
         .await
         .unwrap();
 
-        let response = handle.into_response(cx).unwrap();
+        let response = rendered.into_response(cx).unwrap();
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(response.headers().get("x-test").unwrap(), "1");
         assert_eq!(
@@ -1154,9 +1133,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_framed_view_handle_response_is_a_snapshot_frame_with_its_status() {
+    async fn a_framed_rendered_response_is_a_snapshot_frame_with_its_status() {
         let cx = &Cx::new().with(ViewResponseDelivery::Frames);
-        let handle = view! {
+        let rendered = view! {
             (StatusCode::CREATED)
             <p>"made"</p>
         }
@@ -1164,7 +1143,7 @@ mod tests {
         .await
         .unwrap();
 
-        let response = handle.into_response(cx).unwrap();
+        let response = rendered.into_response(cx).unwrap();
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(
             response.headers().get(CONTENT_TYPE).unwrap(),

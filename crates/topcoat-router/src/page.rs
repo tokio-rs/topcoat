@@ -1,7 +1,7 @@
 use std::{any::Any, borrow::Cow};
 
 use topcoat_core::context::{ContextMap, Cx};
-use topcoat_view::{BoxView, Child, internal::MoveView};
+use topcoat_view::{BoxView, Child, internal::BlockView};
 
 use crate::{
     Body, Handler, IntoPath, Methods, OwnedMethods, Path, RouteFuture, RouteId,
@@ -306,11 +306,11 @@ fn render<'a>(
 /// a page.
 pub(crate) fn respond_with_page(cx: &Cx, body: Body) -> RouteFuture<'_> {
     // The response body outlives the handler, so the view owns a copy of the
-    // request context and reads its page from it. It drives itself in place
-    // as the outermost view of the build.
+    // request context and reads its page from it. The page and its layouts
+    // borrow that copy, so they are driven inside the body that owns it.
     let owned = cx.clone();
     Box::pin(async move {
-        let view = MoveView::new(async move {
+        let view = BlockView::new(async move {
             let handler = try_matched(&owned)
                 .and_then(|matched| matched.route)
                 .map(|route| route.handler);
@@ -318,7 +318,7 @@ pub(crate) fn respond_with_page(cx: &Cx, body: Body) -> RouteFuture<'_> {
                 panic!("the request did not match a page");
             };
             let view = render(page, layouts, &owned, body);
-            MoveView::drive(view).await
+            BlockView::drive(view).await
         });
         view.async_into_response(cx).await
     })

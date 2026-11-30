@@ -11,7 +11,7 @@ use topcoat_core::{
     context::Cx,
     url_form::{UrlForm, url_form},
 };
-use topcoat_view::{AttributeValueViewParts, NodeViewParts, PartsWriter};
+use topcoat_view::{AttributeValueFragment, Formatter, NodeFragment};
 
 use crate::{CatchAllSegments, Path, PathSegment, request::uri};
 
@@ -667,21 +667,21 @@ where
 }
 
 /// An href used in node position renders as the URL it resolves to.
-impl<T, P, Q, F> NodeViewParts for Href<T, P, Q, F>
+impl<T, P, Q, F> NodeFragment for Href<T, P, Q, F>
 where
     T: HrefTarget,
     P: HrefParams,
     Q: HrefQueries,
     F: Display,
 {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self.resolve(cx));
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.resolve(cx));
     }
 }
 
 /// An href used in attribute value position renders as the URL it resolves
 /// to, e.g. `href=(href!(...))`.
-impl<T, P, Q, F> AttributeValueViewParts for Href<T, P, Q, F>
+impl<T, P, Q, F> AttributeValueFragment for Href<T, P, Q, F>
 where
     T: HrefTarget,
     P: HrefParams,
@@ -692,8 +692,8 @@ where
         true
     }
 
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self.resolve(cx));
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.resolve(cx));
     }
 }
 
