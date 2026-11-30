@@ -6,7 +6,7 @@ use std::{
 use pin_project_lite::pin_project;
 use topcoat_core::error::Result;
 
-use crate::{View, ViewFirst, ViewScope, ViewSwap};
+use crate::{Liveness, RegionId, View};
 
 pin_project! {
     /// Unifies the branch values of an `if`/`else` or `match` in node
@@ -39,25 +39,31 @@ where
     A: View,
     B: View,
 {
-    fn poll_first(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        scope: &mut ViewScope,
-    ) -> Poll<Result<ViewFirst>> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
         match self.project() {
-            EitherViewProj::Left { view } => view.poll_first(cx, scope),
-            EitherViewProj::Right { view } => view.poll_first(cx, scope),
+            EitherViewProj::Left { view } => view.poll_first(cx),
+            EitherViewProj::Right { view } => view.poll_first(cx),
         }
     }
 
-    fn poll_swap(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        scope: &mut ViewScope,
-    ) -> Poll<Result<Option<ViewSwap>>> {
+    fn fmt_first(self: Pin<&mut Self>) {
         match self.project() {
-            EitherViewProj::Left { view } => view.poll_swap(cx, scope),
-            EitherViewProj::Right { view } => view.poll_swap(cx, scope),
+            EitherViewProj::Left { view } => view.fmt_first(),
+            EitherViewProj::Right { view } => view.fmt_first(),
+        }
+    }
+
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+        match self.project() {
+            EitherViewProj::Left { view } => view.poll_swap(cx),
+            EitherViewProj::Right { view } => view.poll_swap(cx),
+        }
+    }
+
+    fn fmt_swap(self: Pin<&mut Self>) {
+        match self.project() {
+            EitherViewProj::Left { view } => view.fmt_swap(),
+            EitherViewProj::Right { view } => view.fmt_swap(),
         }
     }
 }
