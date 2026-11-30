@@ -20,7 +20,7 @@ use pin_project_lite::pin_project;
 use siphasher::sip128::{Hasher128, SipHasher13};
 use topcoat_core::error::Result;
 
-use crate::{Formatter, Liveness, RegionId, Rendered, View, ViewScope};
+use crate::{Formatter, Liveness, RegionId, Rendered, View};
 
 thread_local! {
     /// The collection of the view being polled on the current thread, if
@@ -127,7 +127,7 @@ impl Hoist {
     /// Writes the collected parts, leaving the collection empty.
     fn flush(&mut self) {
         if let Some(collected) = self.collected.take() {
-            ViewScope::write(|f| f.write_rendered(collected.out));
+            Rendered::write(|f| f.write_rendered(collected.out));
         }
     }
 }
@@ -252,7 +252,7 @@ mod tests {
         }
 
         fn fmt_first(self: Pin<&mut Self>) {
-            ViewScope::write(|f| f.write_str("content"));
+            Rendered::write(|f| f.write_str("content"));
         }
 
         fn poll_swap(
@@ -267,7 +267,7 @@ mod tests {
         }
 
         fn fmt_swap(self: Pin<&mut Self>) {
-            ViewScope::write(|f| f.write_str("replacement"));
+            Rendered::write(|f| f.write_str("replacement"));
         }
     }
 
@@ -279,7 +279,7 @@ mod tests {
 
     /// Returns the first content of a ready `view`.
     fn first(mut view: Pin<&mut impl View>) -> String {
-        ViewScope::capture(|| view.as_mut().fmt_first()).html
+        Rendered::capture(|| view.as_mut().fmt_first()).html
     }
 
     #[test]
@@ -307,7 +307,7 @@ mod tests {
             view.as_mut().poll_swap(&mut cx),
             Poll::Ready(Ok(Some(_)))
         ));
-        let replacement = ViewScope::capture(|| view.as_mut().fmt_swap());
+        let replacement = Rendered::capture(|| view.as_mut().fmt_swap());
         assert_eq!(replacement.html, "<!--swap-->replacement");
         assert!(matches!(
             view.as_mut().poll_swap(&mut cx),
@@ -349,9 +349,9 @@ mod tests {
             }
 
             fn fmt_first(mut self: Pin<&mut Self>) {
-                ViewScope::write(|f| f.write_str("["));
+                Rendered::write(|f| f.write_str("["));
                 self.inner.as_mut().fmt_first();
-                ViewScope::write(|f| f.write_str("]"));
+                Rendered::write(|f| f.write_str("]"));
             }
 
             fn poll_swap(
@@ -407,7 +407,7 @@ mod tests {
             hoist_comment("outer");
         });
 
-        let out = ViewScope::capture(|| outer.flush());
+        let out = Rendered::capture(|| outer.flush());
         assert_eq!(out.html, "<!--outer-->");
     }
 
@@ -444,7 +444,7 @@ mod tests {
             }
 
             fn fmt_first(self: Pin<&mut Self>) {
-                ViewScope::write(|f| f.write_str("content"));
+                Rendered::write(|f| f.write_str("content"));
             }
 
             fn poll_swap(
@@ -459,7 +459,7 @@ mod tests {
             }
 
             fn fmt_swap(self: Pin<&mut Self>) {
-                ViewScope::write(|f| f.write_str("replacement"));
+                Rendered::write(|f| f.write_str("replacement"));
             }
         }
 
@@ -478,7 +478,7 @@ mod tests {
             view.as_mut().poll_swap(&mut cx),
             Poll::Ready(Ok(Some(_)))
         ));
-        let replacement = ViewScope::capture(|| view.as_mut().fmt_swap());
+        let replacement = Rendered::capture(|| view.as_mut().fmt_swap());
         assert_eq!(replacement.html, "<!--a--><!--b-->replacement");
     }
 

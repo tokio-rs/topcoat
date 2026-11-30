@@ -7,7 +7,7 @@ use std::{
 
 use topcoat_core::error::Result;
 
-use crate::{RegionId, Rendered, ViewScope};
+use crate::{RegionId, Rendered};
 
 /// Whether the first content of a view can change afterwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +76,7 @@ pub trait ViewExt: View {
         async move {
             let mut view = pin!(self);
             poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
-            Ok(ViewScope::capture(|| view.as_mut().fmt_first()))
+            Ok(Rendered::capture(|| view.as_mut().fmt_first()))
         }
     }
 
@@ -96,7 +96,7 @@ pub trait ViewExt: View {
                 liveness == Liveness::Static,
                 "used `.single()` on a View that is live"
             );
-            Ok(ViewScope::capture(|| view.as_mut().fmt_first()))
+            Ok(Rendered::capture(|| view.as_mut().fmt_first()))
         }
     }
 

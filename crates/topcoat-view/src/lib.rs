@@ -10,7 +10,6 @@ mod html;
 mod props;
 mod region;
 mod rendered;
-mod scope;
 pub mod svg;
 mod unescaped;
 mod view;
@@ -25,7 +24,6 @@ pub use html::*;
 pub use props::*;
 pub use region::*;
 pub use rendered::*;
-pub use scope::*;
 pub use unescaped::*;
 pub use view::*;
 
