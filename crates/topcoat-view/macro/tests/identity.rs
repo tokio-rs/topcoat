@@ -1,10 +1,12 @@
-use std::{collections::HashMap, future::poll_fn, pin::pin};
+use std::collections::HashMap;
 
 use topcoat::{
     Result,
     context::{Cx, identity, try_identity},
-    view::{Child, View, ViewExt, ViewScope, component, emit, live, view},
+    view::{Child, View, ViewExt, component, emit, live, view},
 };
+
+use crate::root::{Root, first, next_swap};
 
 fn empty_cx() -> Cx {
     Cx::new()
@@ -57,7 +59,7 @@ async fn identities_are_stable_across_renders() {
             .single()
             .await
             .unwrap()
-            .render(cx)
+            .html
     };
     assert_eq!(render().await, render().await);
 }
@@ -73,7 +75,7 @@ async fn sibling_invocations_have_distinct_identities() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     let ids = ids(&rendered);
     assert_ne!(ids["a"], ids["b"]);
@@ -93,7 +95,7 @@ async fn keys_give_each_iteration_its_own_stable_identity() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
         ids(&rendered)
     };
 
@@ -122,7 +124,7 @@ async fn the_same_key_at_two_sites_stays_distinct() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     let ids = ids(&rendered);
     assert_ne!(ids["a"], ids["b"]);
@@ -132,7 +134,7 @@ async fn the_same_key_at_two_sites_stays_distinct() {
 async fn an_unkeyed_component_outside_a_loop_is_unambiguous() {
     let cx = empty_cx();
     let cx = &cx;
-    let rendered = view! { ambiguity() }.single().await.unwrap().render(cx);
+    let rendered = view! { ambiguity() }.single().await.unwrap().html;
     assert_eq!(rendered, "ok");
 }
 
@@ -148,7 +150,7 @@ async fn an_unkeyed_component_in_a_loop_reports_the_missing_key() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert!(rendered.contains("`for` loop"), "names the loop");
     assert!(rendered.contains("identity.rs"), "points into this file");
@@ -167,7 +169,7 @@ async fn an_ambiguous_invocation_poisons_its_children() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert!(rendered.contains("`for` loop"));
 }
@@ -186,7 +188,7 @@ async fn a_key_resolves_the_children_of_a_repeated_invocation() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     let ids = ids(&rendered);
     assert_ne!(ids["a"], ids["b"]);
@@ -212,7 +214,7 @@ async fn a_key_resolves_the_template_of_a_repeated_invocation() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     let ids = ids(&rendered);
     assert_ne!(ids["a"], ids["b"]);
@@ -231,7 +233,7 @@ async fn an_explicit_context_inside_a_loop_keeps_its_own_identity() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
     assert_eq!(rendered, identity(cx).to_string());
 }
 
@@ -250,7 +252,7 @@ async fn an_inner_key_preserves_outer_ambiguity() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
     assert!(rendered.contains("`for` loop"));
 }
 
@@ -269,7 +271,7 @@ async fn a_key_borrows_the_item_and_is_evaluated_once_per_iteration() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
     let ids = ids(&rendered);
     assert_ne!(ids["a"], ids["b"]);
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
@@ -292,7 +294,7 @@ async fn sibling_region_ids_do_not_depend_on_completion_order() {
     let cx = &Cx::new();
     let mut previous = None;
     for slow_first in [false, true] {
-        let mut view = pin!(view! {
+        let mut view = Root::new(view! {
             (live! {
                 if slow_first {
                     tokio::task::yield_now().await;
@@ -308,22 +310,14 @@ async fn sibling_region_ids_do_not_depend_on_completion_order() {
                 emit! { <p>"b updated"</p> }
             })
         });
-        let mut scope = ViewScope::new();
-        let first = poll_fn(|cx| view.as_mut().poll_first(cx, &mut scope))
-            .await
-            .unwrap();
-        let html = scope.seal(first.content).render(cx);
+        let html = first(&mut view).await.unwrap().html;
         let ids = region_ids(&html);
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1]);
 
         let mut swaps = HashMap::new();
-        while let Some(swap) = poll_fn(|cx| view.as_mut().poll_swap(cx, &mut scope))
-            .await
-            .unwrap()
-        {
-            let replacement = scope.seal(swap.replacement);
-            swaps.insert(swap.region.to_string(), replacement.render(cx));
+        while let Some(swap) = next_swap(&mut view).await.unwrap() {
+            swaps.insert(swap.region.to_string(), swap.html);
         }
         assert_eq!(swaps.len(), 2);
         assert_eq!(swaps[ids[0]], "<p>a updated</p>");
@@ -356,7 +350,7 @@ async fn region_ids_follow_component_keys_when_reordered() {
         .first()
         .await
         .unwrap()
-        .render(cx)
+        .html
     };
     let forward = render(["a", "b"]).await;
     let backward = render(["b", "a"]).await;

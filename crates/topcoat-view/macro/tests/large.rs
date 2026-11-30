@@ -282,7 +282,7 @@ async fn hundreds_of_dynamic_positions_in_one_template_compile_and_render_in_ord
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     // Expressions run in source order, so each position shows its index.
     let expected = (0..256)

@@ -41,7 +41,7 @@ async fn nested_expressions_preserve_static_and_dynamic_bindings() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
     assert!(html.contains("aria-selected=\"true\""), "{html}");
     assert!(html.contains("tabindex=\"0\""), "{html}");
     assert!(html.contains("data-topcoat-bind:aria-selected"), "{html}");
@@ -79,7 +79,7 @@ async fn trailing_comma_in_an_inline_expression_keeps_both_attributes() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert!(html.contains("title=\"Switch to dark theme\""), "{html}");
     assert!(
@@ -98,7 +98,7 @@ async fn toggle_button(cx: &Cx) -> Result<impl View> {
 #[tokio::test]
 async fn toggle_reaches_the_generated_javascript() {
     let cx = &Cx::new();
-    let html = view! { toggle_button() }.single().await.unwrap().render(cx);
+    let html = view! { toggle_button() }.single().await.unwrap().html;
 
     assert!(html.contains(".toggle()"), "{html}");
 }
@@ -127,7 +127,7 @@ async fn increment_and_decrement_reach_the_generated_javascript() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert!(html.contains(".increment()"), "{html}");
     assert!(html.contains(".decrement()"), "{html}");
@@ -146,7 +146,7 @@ async fn push_str_reaches_the_generated_javascript_with_its_argument() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert!(html.contains(".push_str("), "{html}");
 }
@@ -169,7 +169,7 @@ async fn a_signal_is_declared_once_ahead_of_every_capture() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     let declaration = html.find("<!--::topcoat::signal(").expect(&html);
     let first_capture = html.find("cx.hydrate(").expect(&html);
@@ -200,7 +200,7 @@ async fn procedure_call_inside_if_is_an_async_func() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert!(
         html.contains("(await (async ()"),
@@ -225,7 +225,7 @@ async fn procedure_call_inside_block_is_an_async_func() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert!(
         html.contains("(await (async ()"),
@@ -254,7 +254,7 @@ async fn push_str_accepts_the_owned_string_from_an_event() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert!(html.contains(".push_str("), "{html}");
 }
@@ -271,7 +271,7 @@ async fn a_captured_value_cannot_break_out_of_its_marker_comment() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     // The capture reaches the client as a hydrated JSON value.
     assert!(
@@ -305,7 +305,7 @@ async fn a_string_literal_with_quotes_stays_inside_the_handler_attribute() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert!(html.contains(r"say \&quot;hi\&quot;"), "{html}");
     assert!(!html.contains(r#"say \"hi"#), "{html}");
@@ -326,7 +326,7 @@ async fn value_conversion_renders_props_as_ordinary_attributes() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert_eq!(html, "<dialog open=\"\"></dialog><dialog></dialog>");
 }
@@ -344,7 +344,7 @@ async fn expression_conversion_preserves_runtime_prop_bindings() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert!(html.contains("data-topcoat-bind:open="), "{html}");
     assert!(html.contains(".get()"), "{html}");
@@ -354,7 +354,7 @@ async fn expression_conversion_preserves_runtime_prop_bindings() {
 async fn value_conversion_renders_nodes_without_markers_and_escapes_html() {
     let cx = &Cx::new();
     let text = Expr::from("<b>&");
-    let html = view! { <p>(text)</p> }.single().await.unwrap().render(cx);
+    let html = view! { <p>(text)</p> }.single().await.unwrap().html;
 
     assert_eq!(html, "<p>&lt;b&gt;&amp;</p>");
 }
@@ -369,7 +369,7 @@ async fn constants_and_captured_values_render_without_bindings() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert_eq!(html, "<p title=\"<&amp;\">&lt;&amp;</p>");
 }
@@ -384,7 +384,7 @@ async fn dynamic_constants_render_bindings() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert!(html.contains("data-topcoat-bind:open="), "{html}");
     assert!(html.contains("data-topcoat-bind:data-state="), "{html}");
@@ -398,7 +398,7 @@ async fn forwarded_value_conversions_replace_dynamic_bindings() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert!(html.contains("value=\"&quot;<&amp;\""), "{html}");
     assert!(html.contains(" required"), "{html}");
@@ -427,7 +427,7 @@ async fn forwarded_dynamic_bindings_replace_value_conversions() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert!(html.contains("value=\"new\""), "{html}");
     assert!(html.contains("data-topcoat-bind:value="), "{html}");
@@ -486,7 +486,7 @@ async fn signal_reads_and_raw_fallbacks_keep_bindings_but_not_server_dependencie
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert!(html.contains("::topcoat::expr::start("), "{html}");
     assert!(html.contains("data-topcoat-bind:value="), "{html}");

@@ -1,53 +1,19 @@
-use std::{future::poll_fn, io, pin::Pin, sync::Arc, task::Poll};
+use std::{io, sync::Arc, task::Poll};
 
 use tokio::sync::oneshot;
 use topcoat::{
     Result,
     context::{ContextMap, Cx},
-    view::{
-        SuspenseMode, View, ViewFirst, ViewScope, ViewSwap, component, emit, live, suspense, view,
-    },
+    view::{SuspenseMode, View, component, emit, live, suspense, view},
 };
+
+use crate::root::{Root, first, next_swap, poll_first_once};
 
 /// Renders the label the channel delivers, or fails with its error.
 #[component]
 async fn slow(cx: &Cx, rx: oneshot::Receiver<Result<&'static str>>) -> Result<impl View> {
     let label = rx.await.unwrap()?;
     Ok(view! { <i>(label)</i> })
-}
-
-/// A view polled as the outermost view of a build, together with the scope
-/// it is polled with.
-struct Root<V> {
-    view: Pin<Box<V>>,
-    scope: ViewScope,
-}
-
-impl<V: View> Root<V> {
-    fn new(view: V) -> Self {
-        Self {
-            view: Box::pin(view),
-            scope: ViewScope::new(),
-        }
-    }
-}
-
-/// Polls `root` for its first content.
-async fn first<V: View>(root: &mut Root<V>) -> Result<ViewFirst> {
-    let first = poll_fn(|cx| root.view.as_mut().poll_first(cx, &mut root.scope)).await?;
-    Ok(ViewFirst {
-        content: root.scope.seal(first.content),
-        live: first.live,
-    })
-}
-
-/// Polls for initial content once and returns the result, including `Pending`.
-async fn poll_first_once<V: View>(root: &mut Root<V>) -> Poll<Result<ViewFirst>> {
-    let poll = poll_fn(|cx| Poll::Ready(root.view.as_mut().poll_first(cx, &mut root.scope))).await;
-    poll.map_ok(|first| ViewFirst {
-        content: root.scope.seal(first.content),
-        live: first.live,
-    })
 }
 
 /// Returns whether a boundary with this context and mode shows its fallback
@@ -63,21 +29,12 @@ async fn streams_fallback(cx: &Cx, mode: Option<SuspenseMode>) -> bool {
     });
     match poll_first_once(&mut view).await {
         Poll::Ready(first) => {
-            let html = first.unwrap().content.render(cx);
+            let html = first.unwrap().html;
             assert!(html.contains("<p>loading</p>"), "{html}");
             true
         }
         Poll::Pending => false,
     }
-}
-
-/// Polls `root` for its next swap.
-async fn next_swap<V: View>(root: &mut Root<V>) -> Result<Option<ViewSwap>> {
-    let swap = poll_fn(|cx| root.view.as_mut().poll_swap(cx, &mut root.scope)).await?;
-    Ok(swap.map(|swap| ViewSwap {
-        region: swap.region,
-        replacement: root.scope.seal(swap.replacement),
-    }))
 }
 
 #[tokio::test]
@@ -94,13 +51,13 @@ async fn suspense_shows_the_fallback_until_the_child_is_ready() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     assert!(html.contains("<!--::topcoat::region::start("), "{html}");
     assert!(html.contains("<p>loading</p>"), "{html}");
 
     tx.send(Ok("done")).unwrap();
     let swap = next_swap(&mut view).await.unwrap().unwrap();
-    assert_eq!(swap.replacement.render(cx), "<b>prefix</b><i>done</i>");
+    assert_eq!(swap.html, "<b>prefix</b><i>done</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -118,7 +75,7 @@ async fn suspense_renders_a_ready_child_in_place() {
     // fallback never shows.
     let content = first(&mut view).await.unwrap();
     assert!(!content.live);
-    assert_eq!(content.content.render(cx), "<p>content</p>");
+    assert_eq!(content.html, "<p>content</p>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -137,7 +94,7 @@ async fn suspense_forwards_a_ready_childs_swaps() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     let swap = next_swap(&mut view).await.unwrap().unwrap();
     assert_eq!(
         html,
@@ -146,7 +103,7 @@ async fn suspense_forwards_a_ready_childs_swaps() {
             swap.region, swap.region,
         ),
     );
-    assert_eq!(swap.replacement.render(cx), "<i>updated</i>");
+    assert_eq!(swap.html, "<i>updated</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -167,7 +124,7 @@ async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     tx.send(()).unwrap();
 
     let replacement = next_swap(&mut view).await.unwrap().unwrap();
@@ -178,7 +135,7 @@ async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
             replacement.region, replacement.region,
         ),
     );
-    let child_html = replacement.replacement.render(cx);
+    let child_html = replacement.html;
     let update = next_swap(&mut view).await.unwrap().unwrap();
     assert_ne!(replacement.region, update.region);
     assert_eq!(
@@ -188,7 +145,7 @@ async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
             update.region, update.region,
         ),
     );
-    assert_eq!(update.replacement.render(cx), "<i>updated</i>");
+    assert_eq!(update.html, "<i>updated</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -233,7 +190,7 @@ async fn waiting_suspense_holds_its_first_content_until_the_child_is_ready() {
     tx.send(Ok("done")).unwrap();
     let content = first(&mut view).await.unwrap();
     assert!(!content.live);
-    assert_eq!(content.content.render(cx), "<b>prefix</b><i>done</i>");
+    assert_eq!(content.html, "<b>prefix</b><i>done</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -258,7 +215,7 @@ async fn waiting_suspense_forwards_a_live_childs_swaps() {
     tx.send(()).unwrap();
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     let swap = next_swap(&mut view).await.unwrap().unwrap();
     assert_eq!(
         html,
@@ -267,7 +224,7 @@ async fn waiting_suspense_forwards_a_live_childs_swaps() {
             swap.region, swap.region,
         ),
     );
-    assert_eq!(swap.replacement.render(cx), "<i>updated</i>");
+    assert_eq!(swap.html, "<i>updated</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 

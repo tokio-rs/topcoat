@@ -1,13 +1,13 @@
-use std::{future::poll_fn, io, pin::Pin};
+use std::io;
 
 use tokio::sync::oneshot;
 use topcoat::{
     Result,
     context::Cx,
-    view::{
-        View, ViewExt, ViewFirst, ViewScope, ViewSwap, component, emit, error_boundary, live, view,
-    },
+    view::{View, ViewExt, component, emit, error_boundary, live, view},
 };
+
+use crate::root::{Root, first, next_swap};
 
 #[component]
 async fn load(cx: &Cx, fail: bool) -> Result<impl View> {
@@ -15,40 +15,6 @@ async fn load(cx: &Cx, fail: bool) -> Result<impl View> {
         return Err(io::Error::other("boom").into());
     }
     Ok(view! { <p>"loaded"</p> })
-}
-
-/// A view polled as the outermost view of a build, together with the scope
-/// it is polled with.
-struct Root<V> {
-    view: Pin<Box<V>>,
-    scope: ViewScope,
-}
-
-impl<V: View> Root<V> {
-    fn new(view: V) -> Self {
-        Self {
-            view: Box::pin(view),
-            scope: ViewScope::new(),
-        }
-    }
-}
-
-/// Polls `root` for its first content.
-async fn first<V: View>(root: &mut Root<V>) -> Result<ViewFirst> {
-    let first = poll_fn(|cx| root.view.as_mut().poll_first(cx, &mut root.scope)).await?;
-    Ok(ViewFirst {
-        content: root.scope.seal(first.content),
-        live: first.live,
-    })
-}
-
-/// Polls `root` for its next swap.
-async fn next_swap<V: View>(root: &mut Root<V>) -> Result<Option<ViewSwap>> {
-    let swap = poll_fn(|cx| root.view.as_mut().poll_swap(cx, &mut root.scope)).await?;
-    Ok(swap.map(|swap| ViewSwap {
-        region: swap.region,
-        replacement: root.scope.seal(swap.replacement),
-    }))
 }
 
 #[tokio::test]
@@ -60,7 +26,7 @@ async fn error_boundary_renders_child_content_as_plain_content() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert_eq!(html, "<p>content</p>");
 }
@@ -77,7 +43,7 @@ async fn error_boundary_shows_the_fallback_for_a_failed_child() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert_eq!(html, r#"<p class="error">boom</p>"#);
 }
@@ -120,13 +86,13 @@ async fn error_boundary_replaces_streamed_content_on_a_late_error() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     assert!(html.contains("<!--::topcoat::region::start("), "{html}");
     assert!(html.contains("<p>partial</p>"), "{html}");
 
     let _ = tx.send(());
     let swap = next_swap(&mut view).await.unwrap().unwrap();
-    assert_eq!(swap.replacement.render(cx), r#"<p class="error">late</p>"#);
+    assert_eq!(swap.html, r#"<p class="error">late</p>"#);
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -149,11 +115,11 @@ async fn error_boundary_finishes_after_a_single_emission_fallback() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    assert!(content.content.render(cx).contains("<p>partial</p>"));
+    assert!(content.html.contains("<p>partial</p>"));
 
     let _ = tx.send(());
     let swap = next_swap(&mut view).await.unwrap().unwrap();
-    assert_eq!(swap.replacement.render(cx), r#"<p class="error">late</p>"#);
+    assert_eq!(swap.html, r#"<p class="error">late</p>"#);
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -177,7 +143,7 @@ async fn error_boundary_streams_a_multi_emission_fallback_after_a_late_error() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     assert!(html.contains("<p>partial</p>"), "{html}");
 
     tx.send(()).unwrap();
@@ -186,7 +152,7 @@ async fn error_boundary_streams_a_multi_emission_fallback_after_a_late_error() {
         "<!--::topcoat::region::start({})-->",
         replacement.region,
     )));
-    let fallback_html = replacement.replacement.render(cx);
+    let fallback_html = replacement.html;
     let update = next_swap(&mut view).await.unwrap().unwrap();
     assert_ne!(replacement.region, update.region);
     assert_eq!(
@@ -196,6 +162,6 @@ async fn error_boundary_streams_a_multi_emission_fallback_after_a_late_error() {
             update.region, update.region,
         ),
     );
-    assert_eq!(update.replacement.render(cx), "<p>recovered</p>");
+    assert_eq!(update.html, "<p>recovered</p>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }

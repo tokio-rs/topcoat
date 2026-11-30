@@ -1,10 +1,12 @@
-use std::{future::poll_fn, io, pin::Pin};
+use std::io;
 
 use topcoat::{
     Result,
     context::Cx,
-    view::{View, ViewExt, ViewFirst, ViewScope, ViewSwap, component, emit, live, view},
+    view::{View, ViewExt, component, emit, live, view},
 };
+
+use crate::root::{Root, first, next_swap};
 
 #[component]
 async fn load(cx: &Cx, fail: bool) -> Result<impl View> {
@@ -14,40 +16,6 @@ async fn load(cx: &Cx, fail: bool) -> Result<impl View> {
     Ok(view! { <p>"loaded"</p> })
 }
 
-/// A view polled as the outermost view of a build, together with the scope
-/// it is polled with.
-struct Root<V> {
-    view: Pin<Box<V>>,
-    scope: ViewScope,
-}
-
-impl<V: View> Root<V> {
-    fn new(view: V) -> Self {
-        Self {
-            view: Box::pin(view),
-            scope: ViewScope::new(),
-        }
-    }
-}
-
-/// Polls `root` for its first content.
-async fn first<V: View>(root: &mut Root<V>) -> Result<ViewFirst> {
-    let first = poll_fn(|cx| root.view.as_mut().poll_first(cx, &mut root.scope)).await?;
-    Ok(ViewFirst {
-        content: root.scope.seal(first.content),
-        live: first.live,
-    })
-}
-
-/// Polls `root` for its next swap.
-async fn next_swap<V: View>(root: &mut Root<V>) -> Result<Option<ViewSwap>> {
-    let swap = poll_fn(|cx| root.view.as_mut().poll_swap(cx, &mut root.scope)).await?;
-    Ok(swap.map(|swap| ViewSwap {
-        region: swap.region,
-        replacement: root.scope.seal(swap.replacement),
-    }))
-}
-
 #[tokio::test]
 async fn region_emitting_once_renders_as_plain_content() {
     let cx = &Cx::new();
@@ -55,7 +23,7 @@ async fn region_emitting_once_renders_as_plain_content() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert_eq!(html, "<main><p>loaded</p></main>");
 }
@@ -76,7 +44,7 @@ async fn region_emitting_a_view_against_its_own_cx_renders_its_content() {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
     assert_eq!(html, "<main><p>own</p></main>");
 }
@@ -97,7 +65,7 @@ async fn region_remapping_a_failed_emission_renders_as_plain_content() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert_eq!(html, r#"<main><p class="error">boom</p></main>"#);
 }
@@ -113,8 +81,8 @@ async fn an_owned_context_moves_into_the_view() {
     };
     let cx = &Cx::new();
 
-    assert_eq!(plain.single().await.unwrap().render(cx), "<p>loaded</p>");
-    assert_eq!(live.single().await.unwrap().render(cx), "<p>loaded</p>");
+    assert_eq!(plain.single().await.unwrap().html, "<p>loaded</p>");
+    assert_eq!(live.single().await.unwrap().html, "<p>loaded</p>");
 }
 
 #[tokio::test]
@@ -165,7 +133,7 @@ async fn region_hoisting_sync_control_flow_renders() {
     .single()
     .await
     .unwrap()
-    .render(cx);
+    .html;
 
     assert_eq!(
         html,
@@ -194,7 +162,7 @@ async fn swapped_emission_hoisting_sync_control_flow_renders() {
     assert!(first(&mut view).await.unwrap().live);
     let swap = next_swap(&mut view).await.unwrap().unwrap();
     assert_eq!(
-        swap.replacement.render(cx),
+        swap.html,
         r#"<ul><li data-x="a">item</li><li data-x="b">item</li></ul>"#
     );
     assert!(next_swap(&mut view).await.unwrap().is_none());
@@ -219,13 +187,13 @@ async fn region_emitting_twice_swaps_its_content() {
     let swap = next_swap(&mut view).await.unwrap().unwrap();
     let region = swap.region;
     assert_eq!(
-        content.content.render(cx),
+        content.html,
         format!(
             "<main><!--::topcoat::region::start({region})--><p>first</p>\
              <!--::topcoat::region::end({region})--></main>"
         )
     );
-    assert_eq!(swap.replacement.render(cx), "<p>second</p>");
+    assert_eq!(swap.html, "<p>second</p>");
 
     // The body ran out of emissions, so the region is done.
     assert!(next_swap(&mut view).await.unwrap().is_none());
@@ -250,7 +218,7 @@ async fn region_ids_are_stable_across_root_views() {
         let swap = next_swap(&mut view).await.unwrap().unwrap();
         let region = swap.region;
         assert_eq!(
-            content.content.render(cx),
+            content.html,
             format!(
                 "<main><!--::topcoat::region::start({region})--><p>first</p>\
              <!--::topcoat::region::end({region})--></main>"
@@ -279,9 +247,9 @@ async fn region_emitting_three_times_swaps_its_content_twice() {
 
     assert!(first(&mut view).await.unwrap().live);
     let swap = next_swap(&mut view).await.unwrap().unwrap();
-    assert_eq!(swap.replacement.render(cx), "<p>two</p>");
+    assert_eq!(swap.html, "<p>two</p>");
     let swap = next_swap(&mut view).await.unwrap().unwrap();
-    assert_eq!(swap.replacement.render(cx), "<p>three</p>");
+    assert_eq!(swap.html, "<p>three</p>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -302,7 +270,7 @@ async fn first_loop_iteration_delivers_its_swap() {
 
     assert!(first(&mut view).await.unwrap().live);
     let swap = next_swap(&mut view).await.unwrap().unwrap();
-    assert_eq!(swap.replacement.render(cx), "<i>only2</i>");
+    assert_eq!(swap.html, "<i>only2</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -326,7 +294,7 @@ async fn live_loop_iterations_take_turns_swapping() {
 
     let mut swaps = Vec::new();
     while let Some(swap) = next_swap(&mut view).await.unwrap() {
-        swaps.push(swap.replacement.render(cx));
+        swaps.push(swap.html);
     }
     assert_eq!(swaps, ["<i>a2</i>", "<i>b2</i>", "<i>a3</i>", "<i>b3</i>"]);
 }
@@ -370,13 +338,13 @@ async fn joined_emissions_all_reach_the_region() {
     let swap = next_swap(&mut view).await.unwrap().unwrap();
     let region = swap.region;
     assert_eq!(
-        content.content.render(cx),
+        content.html,
         format!(
             "<main><!--::topcoat::region::start({region})--><p>a</p>\
              <!--::topcoat::region::end({region})--></main>"
         )
     );
-    assert_eq!(swap.replacement.render(cx), "<p>b</p>");
+    assert_eq!(swap.html, "<p>b</p>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -405,14 +373,14 @@ async fn joined_emissions_deliver_the_swaps_of_a_nested_region() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     assert!(html.contains("<i>1</i>"), "{html}");
 
     // The nested region's swap and the sibling emission both get delivered,
     // even though they compete for the same poll.
     let mut swaps = Vec::new();
     while let Some(swap) = next_swap(&mut view).await.unwrap() {
-        swaps.push(swap.replacement.render(cx));
+        swaps.push(swap.html);
     }
     swaps.sort();
     assert_eq!(swaps, ["<i>2</i>", "<p>b</p>"]);

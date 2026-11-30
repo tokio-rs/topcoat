@@ -62,7 +62,7 @@ async fn component_with_named_arg_renders_inline() {
     let result = view! { <main>greeting(name: "Ada")</main> };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         "<main><h1>Hello, Ada!</h1></main>"
     );
 }
@@ -79,7 +79,7 @@ async fn component_with_multiple_named_args_renders_attributes() {
     let result = view! { badge(label: "New", tone: "success") };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         r#"<span class="badge badge-success">New</span>"#,
     );
 }
@@ -100,7 +100,7 @@ async fn props_and_locals_can_share_a_component_name() {
     let result = view! { named_after_components(badge: "Ada") };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         r#"<span class="badge badge-info">Ada</span><h1>Hello, Ada!</h1>"#,
     );
 }
@@ -128,7 +128,7 @@ async fn component_with_trailing_child_nodes_collects_them_as_child_view() {
     };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         "<section class=\"panel\"><h2>Profile</h2><div class=\"body\"><p>hello</p><p>world</p></div></section>",
     );
 }
@@ -143,7 +143,7 @@ async fn component_can_call_other_components_and_forward_child_views() {
     let cx = empty_cx();
     let cx = &cx;
     let result = view! { nested_caller(<em>"inner"</em>) };
-    let html = result.single().await.unwrap().render(cx);
+    let html = result.single().await.unwrap().html;
 
     assert!(html.contains("<h2>Outer</h2>"));
     assert!(html.contains("<em>inner</em>"));
@@ -160,7 +160,7 @@ async fn component_without_args_renders() {
     let cx = &cx;
     let result = view! { no_args_component() };
 
-    assert_eq!(result.single().await.unwrap().render(cx), "<p>static</p>");
+    assert_eq!(result.single().await.unwrap().html, "<p>static</p>");
 }
 
 #[component]
@@ -176,7 +176,7 @@ async fn component_can_take_cx_param() {
     let result = view! { uses_cx() };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         "<p>cx component</p>"
     );
 }
@@ -193,11 +193,11 @@ async fn component_with_impl_trait_param_accepts_any_impl() {
     let cx = &cx;
     let result = view! { shout(label: "hi") };
 
-    assert_eq!(result.single().await.unwrap().render(cx), "<b>HI</b>");
+    assert_eq!(result.single().await.unwrap().html, "<b>HI</b>");
 
     let result = view! { shout(label: String::from("owned")) };
 
-    assert_eq!(result.single().await.unwrap().render(cx), "<b>OWNED</b>");
+    assert_eq!(result.single().await.unwrap().html, "<b>OWNED</b>");
 }
 
 #[component]
@@ -218,7 +218,7 @@ async fn component_with_bounded_impl_trait_param_renders() {
     let result = view! { item_list(items: vec![1, 2, 3]) };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         "<ul><li>1</li><li>2</li><li>3</li></ul>",
     );
 }
@@ -234,7 +234,7 @@ async fn generic_component_renders() {
     let cx = &cx;
     let result = view! { count(items: vec!["a", "b", "c"]) };
 
-    assert_eq!(result.single().await.unwrap().render(cx), "<span>3</span>");
+    assert_eq!(result.single().await.unwrap().html, "<span>3</span>");
 }
 
 struct TreeNode {
@@ -283,7 +283,7 @@ async fn a_component_recursing_through_a_loop_renders_itself() {
     let result = view! { <ul>tree(node: &root)</ul> };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         "<ul><li>root<ul><li>a<ul><li>a1</li></ul></li><li>b</li></ul></li></ul>",
     );
 }
@@ -325,7 +325,7 @@ async fn a_boxed_view_lets_a_component_render_itself_recursively() {
     let result = view! { <ul>boxed_tree(node: &root)</ul> };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         "<ul><li>root<ul><li>a<ul><li>a1</li></ul></li></ul></li></ul>",
     );
 }
@@ -368,7 +368,7 @@ async fn boxing_behind_impl_view_lets_a_borrowing_component_recurse() {
     let result = view! { <ul>erased_tree(node: &root)</ul> };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         "<ul><li>root<ul><li>a<ul><li>a1</li></ul></li></ul></li></ul>",
     );
 }
@@ -404,7 +404,7 @@ async fn mutually_recursive_components_need_only_one_boxed_view() {
     let result = view! { even_steps(n: 3) };
 
     assert_eq!(
-        result.single().await.unwrap().render(cx),
+        result.single().await.unwrap().html,
         "<i>3</i><b>2</b><i>1</i><b>0</b>",
     );
 }
