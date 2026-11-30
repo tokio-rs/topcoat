@@ -18,6 +18,30 @@ pub enum Liveness {
     Live,
 }
 
+/// The first content of a view, ready to be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct First {
+    /// Whether the content can change afterwards.
+    pub liveness: Liveness,
+    /// Roughly how many bytes the content takes.
+    ///
+    /// The room for the content is reserved from this number, so it is
+    /// better too high than too low.
+    pub size_hint: usize,
+}
+
+/// A replacement for a region, ready to be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Swap {
+    /// The region the replacement is for.
+    pub region: RegionId,
+    /// Roughly how many bytes the replacement takes.
+    ///
+    /// The room for the replacement is reserved from this number, so it is
+    /// better too high than too low.
+    pub size_hint: usize,
+}
+
 /// The return token for a live region's body.
 ///
 /// `emit!` returns a [`Result`] containing this token, so a `live!` body can
@@ -33,13 +57,13 @@ pub struct EmitToken;
 /// [`poll_first`](Self::poll_first) until it is ready, then call
 /// [`fmt_first`](Self::fmt_first) once. If the first content is live, poll
 /// [`poll_swap`](Self::poll_swap) and call [`fmt_swap`](Self::fmt_swap)
-/// once for every region it reports, until it reports `None`.
+/// once for every replacement it reports, until it reports `None`.
 ///
 /// The `view!` and `live!` macros build implementations of this trait;
 /// application code composes those rather than implementing it by hand.
 pub trait View: Send {
     /// Waits until the first content is ready to be written.
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>>;
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>>;
 
     /// Writes the first content.
     ///
@@ -49,14 +73,12 @@ pub trait View: Send {
     fn fmt_first(self: Pin<&mut Self>);
 
     /// Waits until a region of the first content has a replacement ready to
-    /// be written and returns that region, or `None` when the view is done
-    /// changing.
+    /// be written and returns it, or `None` when the view is done changing.
     ///
     /// Only meaningful after the first content was written and is live.
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>>;
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>>;
 
-    /// Writes the replacement for the region [`poll_swap`](Self::poll_swap)
-    /// reported last.
+    /// Writes the replacement [`poll_swap`](Self::poll_swap) reported last.
     ///
     /// # Panics
     ///
@@ -75,8 +97,10 @@ pub trait ViewExt: View {
     {
         async move {
             let mut view = pin!(self);
-            poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
-            Ok(Rendered::capture(|| view.as_mut().fmt_first()))
+            let first = poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
+            Ok(Rendered::capture_with_capacity(first.size_hint, || {
+                view.as_mut().fmt_first();
+            }))
         }
     }
 
@@ -91,12 +115,14 @@ pub trait ViewExt: View {
     {
         async move {
             let mut view = pin!(self);
-            let liveness = poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
+            let first = poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
             assert!(
-                liveness == Liveness::Static,
+                first.liveness == Liveness::Static,
                 "used `.single()` on a View that is live"
             );
-            Ok(Rendered::capture(|| view.as_mut().fmt_first()))
+            Ok(Rendered::capture_with_capacity(first.size_hint, || {
+                view.as_mut().fmt_first();
+            }))
         }
     }
 
@@ -116,13 +142,16 @@ impl<V: View + ?Sized> ViewExt for V {}
 
 /// The empty view: renders nothing and never changes.
 impl View for () {
-    fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
-        Poll::Ready(Ok(Liveness::Static))
+    fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
+        Poll::Ready(Ok(First {
+            liveness: Liveness::Static,
+            size_hint: 0,
+        }))
     }
 
     fn fmt_first(self: Pin<&mut Self>) {}
 
-    fn poll_swap(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         Poll::Ready(Ok(None))
     }
 
@@ -141,7 +170,7 @@ where
     P: DerefMut + Unpin + Send,
     P::Target: View,
 {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         self.get_mut().as_mut().poll_first(cx)
     }
 
@@ -149,7 +178,7 @@ where
         self.get_mut().as_mut().fmt_first();
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         self.get_mut().as_mut().poll_swap(cx)
     }
 

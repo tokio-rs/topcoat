@@ -1,11 +1,11 @@
 use std::{
     pin::Pin,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
 
 use pin_project_lite::pin_project;
 use topcoat_core::{error::Result, identity::Identity};
-use topcoat_view::{Formatter, Liveness, RegionId, Rendered, View};
+use topcoat_view::{First, Formatter, Rendered, Swap, View};
 
 use crate::Js;
 
@@ -44,8 +44,13 @@ impl<V> ShardScope<V> {
 }
 
 impl<V: View> View for ShardScope<V> {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
-        self.project().view.poll_first(cx)
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
+        /// Roughly how many bytes the two markers around the content take.
+        const MARKERS_SIZE_HINT: usize = 256;
+
+        let mut first = ready!(self.project().view.poll_first(cx))?;
+        first.size_hint += MARKERS_SIZE_HINT;
+        Poll::Ready(Ok(first))
     }
 
     fn fmt_first(self: Pin<&mut Self>) {
@@ -61,7 +66,7 @@ impl<V: View> View for ShardScope<V> {
         Rendered::write(|f| EndMarker { identity }.write(f));
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         self.project().view.poll_swap(cx)
     }
 

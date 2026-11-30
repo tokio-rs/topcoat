@@ -9,6 +9,9 @@ use topcoat_core::identity::{Identity, SiteKey};
 pub struct RegionId(u128);
 
 impl RegionId {
+    /// The bytes a region id takes when it is written.
+    pub(crate) const WIRE_LEN: usize = 32;
+
     /// Derives a region id at `site` below `identity`.
     #[doc(hidden)]
     #[must_use]
@@ -50,6 +53,7 @@ mod tests {
 
     #[test]
     fn the_wire_form_is_fixed_width_hex() {
+        assert_eq!(RegionId(1).to_string().len(), RegionId::WIRE_LEN);
         assert_eq!(RegionId(1).to_string(), "00000000000000000000000000000001");
         assert_eq!(
             RegionId(u128::MAX).to_string(),

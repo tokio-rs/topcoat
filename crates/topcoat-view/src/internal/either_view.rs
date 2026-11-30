@@ -6,7 +6,7 @@ use std::{
 use pin_project_lite::pin_project;
 use topcoat_core::error::Result;
 
-use crate::{Liveness, RegionId, View};
+use crate::{First, Swap, View};
 
 pin_project! {
     /// Unifies the branch values of an `if`/`else` or `match` in node
@@ -39,7 +39,7 @@ where
     A: View,
     B: View,
 {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         match self.project() {
             EitherViewProj::Left { view } => view.poll_first(cx),
             EitherViewProj::Right { view } => view.poll_first(cx),
@@ -53,7 +53,7 @@ where
         }
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         match self.project() {
             EitherViewProj::Left { view } => view.poll_swap(cx),
             EitherViewProj::Right { view } => view.poll_swap(cx),

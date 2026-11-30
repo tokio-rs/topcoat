@@ -10,7 +10,7 @@ use topcoat_core::{
     identity::{Identity, SiteKey},
 };
 
-use crate::{Liveness, RegionId, Rendered, View};
+use crate::{First, Liveness, RegionId, Rendered, Swap, View};
 
 /// Returns a region that differs for every `ordinal`.
 pub(crate) fn region(ordinal: u32) -> RegionId {
@@ -63,14 +63,17 @@ impl Leaf {
 }
 
 impl View for Leaf {
-    fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
         if self.pending > 0 {
             self.pending -= 1;
             return Poll::Pending;
         }
-        Poll::Ready(Ok(match self.replacements {
-            Some(_) => Liveness::Live,
-            None => Liveness::Static,
+        Poll::Ready(Ok(First {
+            liveness: match self.replacements {
+                Some(_) => Liveness::Live,
+                None => Liveness::Static,
+            },
+            size_hint: self.text.len(),
         }))
     }
 
@@ -78,14 +81,14 @@ impl View for Leaf {
         Rendered::write(|f| f.write_str(self.text));
     }
 
-    fn poll_swap(
-        mut self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
-    ) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         match &mut self.replacements {
             Some(left) if *left > 0 => {
                 *left -= 1;
-                Poll::Ready(Ok(Some(self.region)))
+                Poll::Ready(Ok(Some(Swap {
+                    region: self.region,
+                    size_hint: self.text.len() + 1,
+                })))
             }
             _ => Poll::Ready(Ok(None)),
         }
@@ -103,27 +106,54 @@ impl View for Leaf {
 pub(crate) struct Fails;
 
 impl View for Fails {
-    fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
         Poll::Ready(Err(Error::msg("boom")))
     }
 
     fn fmt_first(self: Pin<&mut Self>) {}
 
-    fn poll_swap(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         Poll::Ready(Ok(None))
     }
 
     fn fmt_swap(self: Pin<&mut Self>) {}
 }
 
-/// Polls `view` once for its first content.
+/// Polls `view` once for its first content and returns whether that content
+/// is live.
 pub(crate) fn poll_first(view: Pin<&mut impl View>) -> Poll<Result<Liveness>> {
     view.poll_first(&mut Context::from_waker(Waker::noop()))
+        .map_ok(|first| first.liveness)
 }
 
-/// Polls `view` once for a replacement.
+/// Polls `view` once for a replacement and returns its region.
 pub(crate) fn poll_swap(view: Pin<&mut impl View>) -> Poll<Result<Option<RegionId>>> {
     view.poll_swap(&mut Context::from_waker(Waker::noop()))
+        .map_ok(|swap| swap.map(|swap| swap.region))
+}
+
+/// Returns the size hint of the first content of `view`.
+///
+/// # Panics
+///
+/// Panics if the first content is not ready on the first poll.
+pub(crate) fn first_size_hint(view: Pin<&mut impl View>) -> usize {
+    match view.poll_first(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(Ok(first)) => first.size_hint,
+        _ => panic!("expected the first content to be ready"),
+    }
+}
+
+/// Returns the size hint of the next replacement of `view`.
+///
+/// # Panics
+///
+/// Panics if no replacement is ready on the first poll.
+pub(crate) fn swap_size_hint(view: Pin<&mut impl View>) -> usize {
+    match view.poll_swap(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(Ok(Some(swap))) => swap.size_hint,
+        _ => panic!("expected a replacement to be ready"),
+    }
 }
 
 /// Returns the first content `view` writes.

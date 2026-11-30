@@ -7,7 +7,7 @@ use pin_project_lite::pin_project;
 use topcoat_core::error::{Error, Result};
 
 use super::LateView;
-use crate::{Liveness, RegionId, Rendered, View};
+use crate::{First, Formatter, Liveness, RegionId, Rendered, Swap, View};
 
 pin_project! {
     /// A [`View`] that replaces its child content with a fallback when any
@@ -81,14 +81,17 @@ where
     F: FnOnce(Error) -> Result<V> + Send,
     V: View,
 {
-    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         loop {
             let error = match self.as_mut().project() {
                 ErrorBoundaryViewProj::Child { child, live, .. } => {
                     match ready!(child.poll_first(cx)) {
-                        Ok(liveness) => {
-                            *live = liveness == Liveness::Live;
-                            return Poll::Ready(Ok(liveness));
+                        Ok(mut first) => {
+                            *live = first.liveness == Liveness::Live;
+                            if *live {
+                                first.size_hint += Formatter::REGION_MARKERS_LEN;
+                            }
+                            return Poll::Ready(Ok(first));
                         }
                         Err(error) => error,
                     }
@@ -122,7 +125,7 @@ where
         }
     }
 
-    fn poll_swap(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         loop {
             let error = match self.as_mut().project() {
                 ErrorBoundaryViewProj::Child { child, .. } => match ready!(child.poll_swap(cx)) {
@@ -152,7 +155,7 @@ mod tests {
 
     use super::*;
     use crate::internal::testing::{
-        Fails, Leaf, fmt_first, fmt_swap, marked, poll_first, poll_swap, region,
+        Fails, Leaf, first_size_hint, fmt_first, fmt_swap, marked, poll_first, poll_swap, region,
     };
 
     const LATE_FAILURE: &str = "late failure";
@@ -164,18 +167,18 @@ mod tests {
     }
 
     impl View for Breaks<'_> {
-        fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
-            Poll::Ready(Ok(Liveness::Live))
+        fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
+            Poll::Ready(Ok(First {
+                liveness: Liveness::Live,
+                size_hint: 1,
+            }))
         }
 
         fn fmt_first(self: Pin<&mut Self>) {
             Rendered::write(|f| f.write_str("c"));
         }
 
-        fn poll_swap(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<Option<RegionId>>> {
+        fn poll_swap(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
             Poll::Ready(Err(Error::msg(LATE_FAILURE)))
         }
 
@@ -221,6 +224,19 @@ mod tests {
         assert_eq!(reported, region(2));
         assert_eq!(fmt_swap(view.as_mut()), "c!");
         assert!(matches!(poll_swap(view.as_mut()), Poll::Ready(Ok(None))));
+    }
+
+    #[test]
+    fn the_size_hint_of_a_live_child_covers_its_region() {
+        let mut view = pin!(ErrorBoundaryView::new(
+            region(1),
+            |_| Ok(Leaf::new("f")),
+            Leaf::new("cc").live(region(2), 1),
+        ));
+        assert_eq!(
+            first_size_hint(view.as_mut()),
+            marked(region(1), "cc").len()
+        );
     }
 
     #[test]

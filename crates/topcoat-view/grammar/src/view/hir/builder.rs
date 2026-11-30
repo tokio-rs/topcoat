@@ -287,7 +287,7 @@ mod tests {
         builder.str_unescaped("ok");
         let out = rendered(builder);
         let binding = out.find("let x = value ;").expect(&out);
-        let ready = out.find("__children . ready ()").expect(&out);
+        let ready = out.find("__children . ready (").expect(&out);
         assert!(binding < ready, "{out}");
     }
 }

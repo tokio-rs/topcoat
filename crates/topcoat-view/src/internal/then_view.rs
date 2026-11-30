@@ -6,7 +6,7 @@ use std::{
 use pin_project_lite::pin_project;
 use topcoat_core::error::Result;
 
-use crate::{Liveness, RegionId, View};
+use crate::{First, Swap, View};
 
 pin_project! {
     /// A [`View`] built from a [`Future`] that resolves to one.
@@ -50,7 +50,7 @@ where
     F: Future<Output = Result<V>> + Send,
     V: View,
 {
-    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         loop {
             match self.as_mut().project() {
                 ThenViewProj::Future { future } => {
@@ -66,7 +66,7 @@ where
         self.view().fmt_first();
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         self.view().poll_swap(cx)
     }
 

@@ -117,7 +117,7 @@ mod tests {
             .find("let (status ,) = __captured . take ()")
             .expect(&out);
         let prelude = out.find("let cx = & inner ;").expect(&out);
-        let ready = out.find("__children . ready ()").expect(&out);
+        let ready = out.find("__children . ready (").expect(&out);
         assert!(rebind < prelude && prelude < ready, "{out}");
         assert!(!out.contains("async move"), "{out}");
     }

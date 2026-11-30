@@ -216,6 +216,11 @@ impl<'a> Formatter<'a> {
         }
     }
 
+    /// The bytes the two markers around a region take together.
+    pub(crate) const REGION_MARKERS_LEN: usize = "<!--::topcoat::region::start()-->".len()
+        + "<!--::topcoat::region::end()-->".len()
+        + 2 * RegionId::WIRE_LEN;
+
     /// Writes the marker that starts the region `region`.
     ///
     /// # Panics
@@ -304,6 +309,16 @@ mod tests {
 
         let value = written(HtmlContext::AttributeValue, |f| f.write_str("<b> & \"q\""));
         assert_eq!(value, "<b> &amp; &quot;q&quot;");
+    }
+
+    #[test]
+    fn the_region_markers_take_the_declared_length() {
+        let region = crate::internal::testing::region(0);
+        let markers = written(HtmlContext::Text, |f| {
+            f.write_region_start(region);
+            f.write_region_end(region);
+        });
+        assert_eq!(markers.len(), Formatter::REGION_MARKERS_LEN);
     }
 
     #[test]

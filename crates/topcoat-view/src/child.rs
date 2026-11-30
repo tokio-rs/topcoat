@@ -6,7 +6,7 @@ use std::{
 use topcoat_core::error::Result;
 
 use crate::{
-    BoxView, Liveness, RegionId, View,
+    BoxView, First, Swap, View,
     internal::{BlockView, LiveView},
 };
 
@@ -72,7 +72,7 @@ child_from_view! {
 
 /// Child content forwards to the view it wraps.
 impl View for Child<'_> {
-    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         self.view.as_mut().poll_first(cx)
     }
 
@@ -80,7 +80,7 @@ impl View for Child<'_> {
         self.view.as_mut().fmt_first();
     }
 
-    fn poll_swap(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         self.view.as_mut().poll_swap(cx)
     }
 

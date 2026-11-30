@@ -14,7 +14,7 @@ use topcoat_core::{
     context::{Cx, try_context},
     error::Result,
 };
-use topcoat_view::{BoxView, Liveness, RegionId, Rendered, View, ViewExt, internal::BlockView};
+use topcoat_view::{BoxView, Liveness, Rendered, Swap, View, ViewExt, internal::BlockView};
 
 use crate::{
     Body, BoxError,
@@ -96,15 +96,20 @@ impl ViewResponseDelivery {
         }
     }
 
-    /// Formats an update of the live region `region` as a response body
+    /// Formats the replacement `swap` of a live region as a response body
     /// chunk. `write` writes the replacement.
     /// For HTML, `script` contains the update script if it is still needed.
-    fn swap(self, region: RegionId, script: Option<&'static str>, write: impl FnOnce()) -> String {
+    fn swap(self, swap: Swap, script: Option<&'static str>, write: impl FnOnce()) -> String {
+        /// Roughly how many bytes the wrapper around a replacement takes.
+        const WRAPPER_SIZE_HINT: usize = 160;
+
+        let Swap { region, size_hint } = swap;
         match self {
             // The replacement is written between the two halves of its
             // wrapper, so the chunk is built in one string.
             Self::Html => {
-                Rendered::capture(|| {
+                let capacity = size_hint + WRAPPER_SIZE_HINT + script.map_or(0, str::len);
+                Rendered::capture_with_capacity(capacity, || {
                     Rendered::write(|f| {
                         if let Some(script) = script {
                             f.write_str_unescaped(script);
@@ -123,7 +128,7 @@ impl ViewResponseDelivery {
                 .html
             }
             Self::Frames => {
-                let html = Rendered::capture(write).html;
+                let html = Rendered::capture_with_capacity(size_hint, write).html;
                 ViewFrame::Swap {
                     region,
                     html: &html,
@@ -211,10 +216,12 @@ where
 async fn stream<V: View + Unpin + 'static>(mut view: V, cx: &Cx) -> Result<Response> {
     let delivery = view_response_delivery(cx);
     let mut pinned_view = Pin::new(&mut view);
-    let liveness = poll_fn(|cx| pinned_view.as_mut().poll_first(cx)).await?;
-    let rendered = Rendered::capture(|| pinned_view.as_mut().fmt_first());
+    let first = poll_fn(|cx| pinned_view.as_mut().poll_first(cx)).await?;
+    let rendered = Rendered::capture_with_capacity(first.size_hint, || {
+        pinned_view.as_mut().fmt_first();
+    });
     let first_content = delivery.first(rendered.html);
-    let body = match liveness {
+    let body = match first.liveness {
         Liveness::Live => Body::new(ViewBody {
             first: Some(first_content),
             script: (delivery == ViewResponseDelivery::Html).then_some(SWAP_SCRIPT),
@@ -335,10 +342,10 @@ impl<V: View + 'static> http_body::Body for ViewBody<V> {
             return Poll::Ready(None);
         }
         match this.view.as_mut().poll_swap(cx) {
-            Poll::Ready(Ok(Some(region))) => {
+            Poll::Ready(Ok(Some(swap))) => {
                 let chunk = this
                     .delivery
-                    .swap(region, this.script.take(), || this.view.fmt_swap());
+                    .swap(swap, this.script.take(), || this.view.fmt_swap());
                 Poll::Ready(Some(Ok(Frame::data(chunk.into()))))
             }
             Poll::Ready(Ok(None)) => {

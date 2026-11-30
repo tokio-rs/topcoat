@@ -8,7 +8,7 @@ use std::{
 use pin_project_lite::pin_project;
 use topcoat_core::error::Result;
 
-use crate::{EmitToken, HoistView, Liveness, RegionId, Rendered, View};
+use crate::{EmitToken, First, Formatter, HoistView, Liveness, RegionId, Rendered, Swap, View};
 
 thread_local! {
     /// The emission handed over by the live body polled on the current
@@ -109,19 +109,23 @@ impl LiveView<Ready<Result<EmitToken>>> {
     pub async fn drive<V: View>(region: RegionId, view: V) -> Result<EmitToken> {
         let mut view = pin!(HoistView::new(view));
 
-        let liveness = poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
+        let first = poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
         Emission {
             region,
-            content: Rendered::capture(|| view.as_mut().fmt_first()),
+            content: Rendered::capture_with_capacity(first.size_hint, || {
+                view.as_mut().fmt_first();
+            }),
         }
         .give()
         .await;
 
-        if liveness == Liveness::Live {
-            while let Some(region) = poll_fn(|cx| view.as_mut().poll_swap(cx)).await? {
+        if first.liveness == Liveness::Live {
+            while let Some(swap) = poll_fn(|cx| view.as_mut().poll_swap(cx)).await? {
                 Emission {
-                    region,
-                    content: Rendered::capture(|| view.as_mut().fmt_swap()),
+                    region: swap.region,
+                    content: Rendered::capture_with_capacity(swap.size_hint, || {
+                        view.as_mut().fmt_swap();
+                    }),
                 }
                 .give()
                 .await;
@@ -135,7 +139,7 @@ impl<Fut> View for LiveView<Fut>
 where
     Fut: Future<Output = Result<EmitToken>> + Send,
 {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         let mut this = self.project();
         let first = match Self::poll_body(this.body.as_mut(), cx) {
             (Poll::Pending, Some(first)) => first,
@@ -151,12 +155,19 @@ where
             return Poll::Ready(Err(error));
         }
         *this.live = poll.is_pending();
+        let content = first.content.html.len();
         *this.next = Some(first.content);
         *this.early = early;
         Poll::Ready(Ok(if *this.live {
-            Liveness::Live
+            First {
+                liveness: Liveness::Live,
+                size_hint: content + Formatter::REGION_MARKERS_LEN,
+            }
         } else {
-            Liveness::Static
+            First {
+                liveness: Liveness::Static,
+                size_hint: content,
+            }
         }))
     }
 
@@ -178,7 +189,7 @@ where
         });
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         let this = self.project();
         if !*this.live {
             return Poll::Ready(Ok(None));
@@ -195,8 +206,12 @@ where
                 }
             },
         };
+        let swap = Swap {
+            region: emission.region,
+            size_hint: emission.content.html.len(),
+        };
         *this.next = Some(emission.content);
-        Poll::Ready(Ok(Some(emission.region)))
+        Poll::Ready(Ok(Some(swap)))
     }
 
     fn fmt_swap(self: Pin<&mut Self>) {
@@ -218,7 +233,8 @@ mod tests {
     use crate::{
         Hoist,
         internal::testing::{
-            Fails, Leaf, fmt_first, fmt_swap, marked, poll_first, poll_swap, region,
+            Fails, Leaf, first_size_hint, fmt_first, fmt_swap, marked, poll_first, poll_swap,
+            region, swap_size_hint,
         },
     };
 
@@ -244,19 +260,19 @@ mod tests {
     struct Hoists;
 
     impl View for Hoists {
-        fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+        fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
             Hoist::write(|f| f.write_comment(|f| f.write_str("part")));
-            Poll::Ready(Ok(Liveness::Static))
+            Poll::Ready(Ok(First {
+                liveness: Liveness::Static,
+                size_hint: 1,
+            }))
         }
 
         fn fmt_first(self: Pin<&mut Self>) {
             Rendered::write(|f| f.write_str("a"));
         }
 
-        fn poll_swap(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<Option<RegionId>>> {
+        fn poll_swap(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
             Poll::Ready(Ok(None))
         }
 
@@ -297,6 +313,21 @@ mod tests {
         // A finished body is not polled again.
         assert!(matches!(poll_swap(view.as_mut()), Poll::Ready(Ok(None))));
         assert!(matches!(poll_swap(view.as_mut()), Poll::Ready(Ok(None))));
+    }
+
+    #[test]
+    fn the_size_hints_are_the_sizes_of_the_emissions() {
+        let mut view = pin!(LiveView::new(region(1), async {
+            emit(Leaf::new("aa")).await?;
+            wait(1).await;
+            emit(Leaf::new("bbb")).await
+        }));
+        assert_eq!(
+            first_size_hint(view.as_mut()),
+            marked(region(1), "aa").len()
+        );
+        fmt_first(view.as_mut());
+        assert_eq!(swap_size_hint(view.as_mut()), "bbb".len());
     }
 
     #[test]

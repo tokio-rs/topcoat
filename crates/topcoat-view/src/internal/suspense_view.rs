@@ -7,7 +7,7 @@ use pin_project_lite::pin_project;
 use topcoat_core::error::Result;
 
 use super::LateView;
-use crate::{Liveness, RegionId, Rendered, View};
+use crate::{First, Formatter, Liveness, RegionId, Rendered, Swap, View};
 
 pin_project! {
     /// A [`View`] that shows a fallback until its child content is ready.
@@ -55,21 +55,24 @@ where
     F: View,
     C: View,
 {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         let this = self.project();
         match this.child.poll_first(cx) {
-            Poll::Ready(Ok(liveness)) => {
+            Poll::Ready(Ok(first)) => {
                 *this.shown = Shown::Child;
-                return Poll::Ready(Ok(liveness));
+                return Poll::Ready(Ok(first));
             }
             Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
             Poll::Pending if *this.wait => return Poll::Pending,
             Poll::Pending => {}
         }
 
-        let liveness = ready!(this.fallback.poll_first(cx))?;
-        *this.shown = Shown::Fallback(liveness);
-        Poll::Ready(Ok(Liveness::Live))
+        let fallback = ready!(this.fallback.poll_first(cx))?;
+        *this.shown = Shown::Fallback(fallback.liveness);
+        Poll::Ready(Ok(First {
+            liveness: Liveness::Live,
+            size_hint: fallback.size_hint + Formatter::REGION_MARKERS_LEN,
+        }))
     }
 
     fn fmt_first(self: Pin<&mut Self>) {
@@ -86,7 +89,7 @@ where
         }
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         let this = self.project();
         match *this.shown {
             Shown::Nothing => {
@@ -150,7 +153,8 @@ mod tests {
     use crate::{
         Hoist, HoistView,
         internal::testing::{
-            Fails, Leaf, fmt_first, fmt_swap, marked, poll_first, poll_swap, region,
+            Fails, Leaf, first_size_hint, fmt_first, fmt_swap, marked, poll_first, poll_swap,
+            region, swap_size_hint,
         },
     };
 
@@ -183,7 +187,7 @@ mod tests {
     }
 
     impl View for Slow {
-        fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+        fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
             if !mem::replace(&mut self.polled, true) {
                 if self.hoists {
                     Hoist::write(|f| f.write_comment(|f| f.write_str("part")));
@@ -193,17 +197,17 @@ mod tests {
             if self.fails {
                 return Poll::Ready(Err(Error::msg("boom")));
             }
-            Poll::Ready(Ok(Liveness::Static))
+            Poll::Ready(Ok(First {
+                liveness: Liveness::Static,
+                size_hint: 1,
+            }))
         }
 
         fn fmt_first(self: Pin<&mut Self>) {
             Rendered::write(|f| f.write_str("c"));
         }
 
-        fn poll_swap(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<Option<RegionId>>> {
+        fn poll_swap(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
             Poll::Ready(Ok(None))
         }
 
@@ -245,6 +249,22 @@ mod tests {
         assert_eq!(reported, region(1));
         assert_eq!(fmt_swap(view.as_mut()), "c");
         assert!(matches!(poll_swap(view.as_mut()), Poll::Ready(Ok(None))));
+    }
+
+    #[test]
+    fn the_size_hints_cover_the_fallback_and_then_the_child() {
+        let mut view = pin!(SuspenseView::new(
+            region(1),
+            Leaf::new("ff"),
+            Leaf::new("ccc").pending(1),
+            false,
+        ));
+        assert_eq!(
+            first_size_hint(view.as_mut()),
+            marked(region(1), "ff").len()
+        );
+        fmt_first(view.as_mut());
+        assert_eq!(swap_size_hint(view.as_mut()), "ccc".len());
     }
 
     #[test]

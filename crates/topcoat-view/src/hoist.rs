@@ -13,14 +13,14 @@ use std::{
     hash::Hash,
     mem,
     pin::Pin,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
 
 use pin_project_lite::pin_project;
 use siphasher::sip128::{Hasher128, SipHasher13};
 use topcoat_core::error::Result;
 
-use crate::{Formatter, Liveness, RegionId, Rendered, View};
+use crate::{First, Formatter, Rendered, Swap, View};
 
 thread_local! {
     /// The collection of the view being polled on the current thread, if
@@ -124,6 +124,13 @@ impl Hoist {
         result
     }
 
+    /// Returns the bytes the collected parts take.
+    fn len(&self) -> usize {
+        self.collected
+            .as_ref()
+            .map_or(0, |collected| collected.out.html.len())
+    }
+
     /// Writes the collected parts, leaving the collection empty.
     fn flush(&mut self) {
         if let Some(collected) = self.collected.take() {
@@ -176,9 +183,11 @@ impl<V: View> HoistView<V> {
 }
 
 impl<V: View> View for HoistView<V> {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         let this = self.project();
-        this.hoist.collecting(|| this.view.poll_first(cx))
+        let mut first = ready!(this.hoist.collecting(|| this.view.poll_first(cx)))?;
+        first.size_hint += this.hoist.len();
+        Poll::Ready(Ok(first))
     }
 
     fn fmt_first(self: Pin<&mut Self>) {
@@ -187,9 +196,13 @@ impl<V: View> View for HoistView<V> {
         this.view.fmt_first();
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         let this = self.project();
-        this.hoist.collecting(|| this.view.poll_swap(cx))
+        let mut swap = ready!(this.hoist.collecting(|| this.view.poll_swap(cx)))?;
+        if let Some(swap) = &mut swap {
+            swap.size_hint += this.hoist.len();
+        }
+        Poll::Ready(Ok(swap))
     }
 
     fn fmt_swap(self: Pin<&mut Self>) {
@@ -210,6 +223,7 @@ mod tests {
     use topcoat_core::identity::{Identity, SiteKey};
 
     use super::*;
+    use crate::{Liveness, RegionId};
 
     /// Hoists a comment carrying `text`.
     fn hoist_comment(text: &str) {
@@ -242,10 +256,13 @@ mod tests {
     }
 
     impl View for Probe {
-        fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+        fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
             hoist_comment(self.name);
             if mem::replace(&mut self.polled_first, true) {
-                Poll::Ready(Ok(Liveness::Live))
+                Poll::Ready(Ok(First {
+                    liveness: Liveness::Live,
+                    size_hint: "content".len(),
+                }))
             } else {
                 Poll::Pending
             }
@@ -255,15 +272,15 @@ mod tests {
             Rendered::write(|f| f.write_str("content"));
         }
 
-        fn poll_swap(
-            mut self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<Option<RegionId>>> {
+        fn poll_swap(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
             if mem::replace(&mut self.polled_swap, true) {
                 return Poll::Ready(Ok(None));
             }
             hoist_comment("swap");
-            Poll::Ready(Ok(Some(region())))
+            Poll::Ready(Ok(Some(Swap {
+                region: region(),
+                size_hint: "replacement".len(),
+            })))
         }
 
         fn fmt_swap(self: Pin<&mut Self>) {
@@ -316,6 +333,24 @@ mod tests {
     }
 
     #[test]
+    fn the_size_hints_cover_the_hoisted_parts() {
+        let mut view = pin!(HoistView::new(Probe::new("a")));
+        let mut cx = Context::from_waker(Waker::noop());
+
+        assert!(view.as_mut().poll_first(&mut cx).is_pending());
+        let Poll::Ready(Ok(first_hint)) = view.as_mut().poll_first(&mut cx) else {
+            panic!("expected the first content to be ready");
+        };
+        assert_eq!(first_hint.size_hint, first(view.as_mut()).len());
+
+        let Poll::Ready(Ok(Some(swap))) = view.as_mut().poll_swap(&mut cx) else {
+            panic!("expected a replacement to be ready");
+        };
+        let replacement = Rendered::capture(|| view.as_mut().fmt_swap());
+        assert_eq!(swap.size_hint, replacement.html.len());
+    }
+
+    #[test]
     fn interleaved_siblings_each_collect_their_own_parts() {
         let mut a = pin!(HoistView::new(Probe::new("a")));
         let mut b = pin!(HoistView::new(Probe::new("b")));
@@ -338,14 +373,14 @@ mod tests {
         }
 
         impl<V: View> View for Outer<V> {
-            fn poll_first(
-                mut self: Pin<&mut Self>,
-                cx: &mut Context<'_>,
-            ) -> Poll<Result<Liveness>> {
+            fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
                 hoist_comment("outer");
-                std::task::ready!(self.inner.as_mut().poll_first(cx))?;
+                let inner = ready!(self.inner.as_mut().poll_first(cx))?;
                 hoist_comment("outer again");
-                Poll::Ready(Ok(Liveness::Static))
+                Poll::Ready(Ok(First {
+                    liveness: Liveness::Static,
+                    size_hint: inner.size_hint + "[]".len(),
+                }))
             }
 
             fn fmt_first(mut self: Pin<&mut Self>) {
@@ -357,7 +392,7 @@ mod tests {
             fn poll_swap(
                 self: Pin<&mut Self>,
                 _cx: &mut Context<'_>,
-            ) -> Poll<Result<Option<RegionId>>> {
+            ) -> Poll<Result<Option<Swap>>> {
                 Poll::Ready(Ok(None))
             }
 
@@ -382,7 +417,7 @@ mod tests {
         struct Panics;
 
         impl View for Panics {
-            fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+            fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
                 panic!("boom");
             }
 
@@ -391,7 +426,7 @@ mod tests {
             fn poll_swap(
                 self: Pin<&mut Self>,
                 _cx: &mut Context<'_>,
-            ) -> Poll<Result<Option<RegionId>>> {
+            ) -> Poll<Result<Option<Swap>>> {
                 Poll::Ready(Ok(None))
             }
 
@@ -434,10 +469,13 @@ mod tests {
             fn poll_first(
                 mut self: Pin<&mut Self>,
                 _cx: &mut Context<'_>,
-            ) -> Poll<Result<Liveness>> {
+            ) -> Poll<Result<First>> {
                 Self::hoist_twice();
                 if mem::replace(&mut self.polled_first, true) {
-                    Poll::Ready(Ok(Liveness::Live))
+                    Poll::Ready(Ok(First {
+                        liveness: Liveness::Live,
+                        size_hint: 0,
+                    }))
                 } else {
                     Poll::Pending
                 }
@@ -450,12 +488,15 @@ mod tests {
             fn poll_swap(
                 mut self: Pin<&mut Self>,
                 _cx: &mut Context<'_>,
-            ) -> Poll<Result<Option<RegionId>>> {
+            ) -> Poll<Result<Option<Swap>>> {
                 if mem::replace(&mut self.polled_swap, true) {
                     return Poll::Ready(Ok(None));
                 }
                 Self::hoist_twice();
-                Poll::Ready(Ok(Some(region())))
+                Poll::Ready(Ok(Some(Swap {
+                    region: region(),
+                    size_hint: 0,
+                })))
             }
 
             fn fmt_swap(self: Pin<&mut Self>) {

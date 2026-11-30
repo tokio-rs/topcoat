@@ -39,8 +39,27 @@ impl Rendered {
     #[doc(hidden)]
     #[track_caller]
     pub fn capture(f: impl FnOnce()) -> Self {
+        Self::capture_with_capacity(0, f)
+    }
+
+    /// Runs `f` and returns what its [`write`](Self::write) blocks write,
+    /// with room for `capacity` bytes of HTML reserved up front.
+    ///
+    /// A capture inside `f` collects its own output. The blocks after it
+    /// write to this capture again.
+    ///
+    /// # Panics
+    ///
+    /// Panics inside a [`write`](Self::write) block.
+    #[doc(hidden)]
+    #[track_caller]
+    pub fn capture_with_capacity(capacity: usize, f: impl FnOnce()) -> Self {
+        let rendered = Self {
+            html: String::with_capacity(capacity),
+            ..Self::default()
+        };
         let restore = RestoreCapturing {
-            outer: Self::capturing(|capturing| capturing.replace(Self::default())),
+            outer: Self::capturing(|capturing| capturing.replace(rendered)),
         };
         f();
         let rendered = Self::capturing(Option::take);

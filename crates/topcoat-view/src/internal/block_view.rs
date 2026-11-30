@@ -9,7 +9,7 @@ use std::{
 use pin_project_lite::pin_project;
 use topcoat_core::error::Result;
 
-use crate::{Liveness, RegionId, View};
+use crate::{First, Liveness, Swap, View};
 
 thread_local! {
     /// The answer of the body polled last on the current thread, until the
@@ -21,9 +21,9 @@ thread_local! {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Answer {
     /// The first content is ready to be written.
-    First(Liveness),
+    First(First),
     /// A region has a replacement ready to be written.
-    Swap(RegionId),
+    Swap(Swap),
 }
 
 impl Answer {
@@ -82,17 +82,17 @@ impl BlockView<Ready<Result<()>>> {
     ///
     /// Returns the error of the view.
     pub async fn drive<V: View + ?Sized>(mut view: Pin<&mut V>) -> Result<()> {
-        let liveness = poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
-        Answer::First(liveness).give().await;
+        let first = poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
+        Answer::First(first).give().await;
         view.as_mut().fmt_first();
 
-        if liveness == Liveness::Live {
+        if first.liveness == Liveness::Live {
             loop {
                 Answer::pause().await;
-                let Some(region) = poll_fn(|cx| view.as_mut().poll_swap(cx)).await? else {
+                let Some(swap) = poll_fn(|cx| view.as_mut().poll_swap(cx)).await? else {
                     break;
                 };
-                Answer::Swap(region).give().await;
+                Answer::Swap(swap).give().await;
                 view.as_mut().fmt_swap();
             }
         }
@@ -104,11 +104,11 @@ impl<Fut> View for BlockView<Fut>
 where
     Fut: Future<Output = Result<()>> + Send,
 {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         let poll = self.project().body.poll(cx);
         match (poll, ANSWER.take()) {
             (Poll::Pending, None) => Poll::Pending,
-            (Poll::Pending, Some(Answer::First(liveness))) => Poll::Ready(Ok(liveness)),
+            (Poll::Pending, Some(Answer::First(first))) => Poll::Ready(Ok(first)),
             (Poll::Ready(Err(error)), _) => Poll::Ready(Err(error)),
             (Poll::Pending, Some(Answer::Swap(_))) | (Poll::Ready(Ok(())), _) => {
                 panic!("a view body went on before its first content was ready")
@@ -127,11 +127,11 @@ where
         );
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         let poll = self.project().body.poll(cx);
         match (poll, ANSWER.take()) {
             (Poll::Pending, None) => Poll::Pending,
-            (Poll::Pending, Some(Answer::Swap(region))) => Poll::Ready(Ok(Some(region))),
+            (Poll::Pending, Some(Answer::Swap(swap))) => Poll::Ready(Ok(Some(swap))),
             (Poll::Ready(result), _) => Poll::Ready(result.map(|()| None)),
             (Poll::Pending, Some(Answer::First(_))) => {
                 panic!("a view body reported first content a second time")
@@ -157,7 +157,8 @@ mod tests {
 
     use super::*;
     use crate::internal::testing::{
-        Fails, Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region,
+        Fails, Leaf, first_size_hint, fmt_first, fmt_swap, poll_first, poll_swap, region,
+        swap_size_hint,
     };
 
     #[test]
@@ -178,6 +179,16 @@ mod tests {
         assert_eq!(reported, region(1));
         assert_eq!(fmt_swap(view.as_mut()), "a!");
         assert!(matches!(poll_swap(view.as_mut()), Poll::Ready(Ok(None))));
+    }
+
+    #[test]
+    fn a_driven_view_passes_on_its_size_hints() {
+        let mut view = pin!(BlockView::new(async {
+            BlockView::drive(pin!(Leaf::new("abc").live(region(1), 1))).await
+        }));
+        assert_eq!(first_size_hint(view.as_mut()), 3);
+        fmt_first(view.as_mut());
+        assert_eq!(swap_size_hint(view.as_mut()), 4);
     }
 
     #[test]

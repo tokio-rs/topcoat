@@ -27,20 +27,34 @@ impl Emit for ExprNode {
                     let (#fragment, #ident) =
                         #topcoat_view::internal::NodeClassify::classify(#tokens);
                 });
-                body.write(quote! { __f.node(cx, #fragment); });
+                body.write(Self::SIZE_HINT, quote! { __f.node(cx, #fragment); });
                 body.child(Span::call_site(), &ident, &quote! { #ident });
             }
             ExprKind::Attribute { opening } => {
                 body.evaluate(quote! { let #ident = #tokens; });
-                body.write(quote! { __f.attribute(cx, #opening, #ident); });
+                // The closing quote follows the value.
+                body.write(
+                    opening.len() + Self::SIZE_HINT + 1,
+                    quote! { __f.attribute(cx, #opening, #ident); },
+                );
             }
             kind => {
                 let method = kind.formatter_method();
                 body.evaluate(quote! { let #ident = #tokens; });
-                body.write(quote! { __f.#method(cx, #ident); });
+                body.write(Self::SIZE_HINT, quote! { __f.#method(cx, #ident); });
             }
         }
     }
+}
+
+impl ExprNode {
+    /// Roughly how many bytes the value of an expression takes when it is
+    /// written.
+    ///
+    /// The real size is only known once the value is written. This number
+    /// is generous for short values like names and numbers, because asking
+    /// for too little room costs more than asking for too much.
+    const SIZE_HINT: usize = 32;
 }
 
 /// The position an [`ExprNode`] is written in.

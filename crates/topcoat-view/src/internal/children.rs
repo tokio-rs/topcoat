@@ -28,12 +28,16 @@ impl<'a, const N: usize> Children<'a, N> {
     /// Waits until the first content of every child is ready, then pauses
     /// the body until it is written.
     ///
+    /// `own_size_hint` is roughly how many bytes the body writes around its
+    /// children.
+    ///
     /// # Errors
     ///
     /// Returns the error of the first child that fails.
-    pub async fn ready(&mut self) -> Result<()> {
-        let liveness = poll_fn(|cx| self.join.poll_first(&mut self.views, cx)).await?;
-        Answer::First(liveness).give().await;
+    pub async fn ready(&mut self, own_size_hint: usize) -> Result<()> {
+        let mut first = poll_fn(|cx| self.join.poll_first(&mut self.views, cx)).await?;
+        first.size_hint += own_size_hint;
+        Answer::First(first).give().await;
         Ok(())
     }
 
@@ -52,10 +56,10 @@ impl<'a, const N: usize> Children<'a, N> {
         while self.join.any_live() {
             Answer::pause().await;
             let swap = poll_fn(|cx| self.join.poll_swap(&mut self.views, cx)).await?;
-            let Some((index, region)) = swap else {
+            let Some((index, swap)) = swap else {
                 break;
             };
-            Answer::Swap(region).give().await;
+            Answer::Swap(swap).give().await;
             self.views[index].as_mut().fmt_swap();
         }
         Ok(())
@@ -71,7 +75,10 @@ mod tests {
         Rendered,
         internal::{
             BlockView,
-            testing::{Fails, Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region},
+            testing::{
+                Fails, Leaf, first_size_hint, fmt_first, fmt_swap, poll_first, poll_swap, region,
+                swap_size_hint,
+            },
         },
     };
 
@@ -82,7 +89,7 @@ mod tests {
             let second = pin!(second);
             let mut children = Children::new([first, second]);
 
-            children.ready().await?;
+            children.ready(3).await?;
 
             Rendered::write(|f| f.write_str("["));
             children.fmt(0);
@@ -108,7 +115,7 @@ mod tests {
     fn a_body_without_children_is_ready_at_once() {
         let mut view = pin!(BlockView::new(async {
             let mut children = Children::new([]);
-            children.ready().await?;
+            children.ready(1).await?;
             Rendered::write(|f| f.write_str("a"));
             children.updates().await
         }));
@@ -197,5 +204,22 @@ mod tests {
             written.push(fmt_swap(view.as_mut()));
         }
         assert_eq!(written, ["a!", "b!", "a!", "b!"]);
+    }
+
+    #[test]
+    fn the_size_hint_of_a_body_covers_its_own_content_and_its_children() {
+        let inner = pair(Leaf::new("bb").pending(1), Leaf::new("ccc"));
+        let mut view = pin!(pair(Leaf::new("a"), inner));
+        assert!(poll_first(view.as_mut()).is_pending());
+        let written = "[a|[bb|ccc]]".len();
+        assert_eq!(first_size_hint(view.as_mut()), written);
+    }
+
+    #[test]
+    fn a_replacement_keeps_the_size_hint_of_its_child() {
+        let mut view = pin!(pair(Leaf::new("a"), Leaf::new("bb").live(region(1), 1)));
+        assert!(poll_first(view.as_mut()).is_ready());
+        fmt_first(view.as_mut());
+        assert_eq!(swap_size_hint(view.as_mut()), "bb!".len());
     }
 }

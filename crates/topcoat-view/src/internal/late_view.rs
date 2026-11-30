@@ -6,7 +6,7 @@ use std::{
 use pin_project_lite::pin_project;
 use topcoat_core::error::Result;
 
-use crate::{HoistView, Liveness, RegionId, View};
+use crate::{First, HoistView, Liveness, RegionId, Swap, View};
 
 pin_project! {
     /// A [`View`] whose first content may be ready only after the content
@@ -36,24 +36,27 @@ impl<V: View> LateView<V> {
 }
 
 impl<V: View> View for LateView<V> {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         let this = self.project();
-        let liveness = ready!(this.view.poll_first(cx))?;
-        *this.stage = Stage::Shown(liveness);
-        Poll::Ready(Ok(liveness))
+        let first = ready!(this.view.poll_first(cx))?;
+        *this.stage = Stage::Shown(first.liveness);
+        Poll::Ready(Ok(first))
     }
 
     fn fmt_first(self: Pin<&mut Self>) {
         self.project().view.fmt_first();
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
         let this = self.project();
         match *this.stage {
             Stage::Pending => {
-                let liveness = ready!(this.view.poll_first(cx))?;
-                *this.stage = Stage::Arrived(liveness);
-                Poll::Ready(Ok(Some(*this.region)))
+                let first = ready!(this.view.poll_first(cx))?;
+                *this.stage = Stage::Arrived(first.liveness);
+                Poll::Ready(Ok(Some(Swap {
+                    region: *this.region,
+                    size_hint: first.size_hint,
+                })))
             }
             Stage::Arrived(_) => {
                 panic!("polled a view for a replacement before the last one was written")
@@ -100,7 +103,9 @@ mod tests {
     use super::*;
     use crate::{
         Rendered,
-        internal::testing::{Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region},
+        internal::testing::{
+            Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region, swap_size_hint,
+        },
     };
 
     /// A view whose content never changes. It panics when asked for a
@@ -108,18 +113,18 @@ mod tests {
     struct Settled;
 
     impl View for Settled {
-        fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
-            Poll::Ready(Ok(Liveness::Static))
+        fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
+            Poll::Ready(Ok(First {
+                liveness: Liveness::Static,
+                size_hint: 1,
+            }))
         }
 
         fn fmt_first(self: Pin<&mut Self>) {
             Rendered::write(|f| f.write_str("a"));
         }
 
-        fn poll_swap(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<Option<RegionId>>> {
+        fn poll_swap(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
             panic!("a settled view has no replacements");
         }
 
@@ -155,6 +160,12 @@ mod tests {
         };
         assert_eq!(reported, region(1));
         assert_eq!(fmt_swap(view.as_mut()), "a");
+    }
+
+    #[test]
+    fn a_late_first_content_keeps_its_size_hint_as_a_replacement() {
+        let mut view = pin!(LateView::new(region(1), Leaf::new("abc")));
+        assert_eq!(swap_size_hint(view.as_mut()), 3);
     }
 
     #[test]

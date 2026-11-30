@@ -52,15 +52,15 @@ pub struct Swap {
 
 /// Waits for the first content of `root` and writes it.
 pub async fn first<V: View>(root: &mut Root<V>) -> Result<First> {
-    let liveness = poll_fn(|cx| root.view.as_mut().poll_first(cx)).await?;
-    Ok(root.write_first(liveness))
+    let first = poll_fn(|cx| root.view.as_mut().poll_first(cx)).await?;
+    Ok(root.write_first(first.liveness))
 }
 
 /// Polls `root` for its first content once and returns the result, including
 /// `Pending`.
 pub async fn poll_first_once<V: View>(root: &mut Root<V>) -> Poll<Result<First>> {
     let poll = poll_fn(|cx| Poll::Ready(root.view.as_mut().poll_first(cx))).await;
-    poll.map_ok(|liveness| root.write_first(liveness))
+    poll.map_ok(|first| root.write_first(first.liveness))
 }
 
 /// Waits for the next replacement of `root` and writes it.
@@ -68,12 +68,12 @@ pub async fn next_swap<V: View>(root: &mut Root<V>) -> Result<Option<Swap>> {
     if !root.live {
         return Ok(None);
     }
-    let Some(region) = poll_fn(|cx| root.view.as_mut().poll_swap(cx)).await? else {
+    let Some(swap) = poll_fn(|cx| root.view.as_mut().poll_swap(cx)).await? else {
         root.live = false;
         return Ok(None);
     };
     Ok(Some(Swap {
-        region,
+        region: swap.region,
         html: Rendered::capture(|| root.view.as_mut().fmt_swap()).html,
     }))
 }
