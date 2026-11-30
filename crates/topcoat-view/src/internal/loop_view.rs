@@ -1,124 +1,135 @@
 use std::{
     pin::Pin,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
 
 use topcoat_core::error::Result;
 
-use crate::{View, ViewFirst, ViewScope, ViewSwap};
+use super::Join;
+use crate::{Liveness, RegionId, View};
 
 /// The bodies of a `for` loop in node position, as one [`View`].
 ///
-/// The bodies are driven concurrently. The first content concatenates
-/// theirs in iteration order and is live while any of them is. Swaps are
-/// collected round-robin, so one busy body cannot starve its siblings.
-pub struct LoopView<V> {
-    bodies: Vec<Body<V>>,
-    // Where the next swap scan starts. Advanced past each body that
-    // delivered a swap, so its siblings get a turn before it comes up
-    // again.
-    next_swap_index: usize,
+/// The bodies are polled together and written in iteration order.
+pub struct LoopView<B> {
+    bodies: Vec<Pin<Box<B>>>,
+    join: Join<Vec<Option<Liveness>>>,
+    /// The body whose replacement is written next.
+    reported: Option<usize>,
 }
 
-struct Body<V> {
-    view: V,
-    ready: Option<ViewFirst>,
-    done: bool,
-}
-
-impl<V> LoopView<V>
-where
-    V: View + Unpin,
-{
+impl<B> LoopView<B> {
+    /// Creates a loop without bodies.
     #[must_use]
-    pub fn new(bodies: impl IntoIterator<Item = V>) -> Self {
+    pub fn new() -> Self {
         Self {
-            bodies: bodies
-                .into_iter()
-                .map(|view| Body {
-                    view,
-                    ready: None,
-                    done: false,
-                })
-                .collect(),
-            next_swap_index: 0,
+            bodies: Vec::new(),
+            join: Join::new(Vec::new()),
+            reported: None,
         }
+    }
+
+    /// Adds the body of the next iteration.
+    pub fn push(&mut self, body: B) {
+        self.bodies.push(Box::pin(body));
+        self.join.push();
     }
 }
 
-impl<V> View for LoopView<V>
-where
-    V: View + Unpin,
-{
-    fn poll_first(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        scope: &mut ViewScope,
-    ) -> Poll<Result<ViewFirst>> {
-        let mut all_ready = true;
-        for body in &mut self.bodies {
-            if body.ready.is_some() {
-                continue;
-            }
+impl<B> Default for LoopView<B> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
-            match Pin::new(&mut body.view).poll_first(cx, scope) {
-                Poll::Pending => all_ready = false,
-                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                Poll::Ready(Ok(first)) => {
-                    body.done = !first.live;
-                    body.ready = Some(first);
-                }
-            }
-        }
+impl<B: View> View for LoopView<B> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+        let this = self.get_mut();
+        this.join.poll_first(&mut this.bodies, cx)
+    }
 
-        if all_ready {
-            let mut live = false;
-            let handle = scope.block(|parts| {
-                for body in &mut self.bodies {
-                    let first = body.ready.take().expect("all loop bodies are ready");
-                    parts.push_view_handle(first.content);
-                    live |= first.live;
-                }
-            });
-            Poll::Ready(Ok(ViewFirst {
-                content: handle,
-                live,
-            }))
-        } else {
-            Poll::Pending
+    fn fmt_first(self: Pin<&mut Self>) {
+        for body in &mut self.get_mut().bodies {
+            body.as_mut().fmt_first();
         }
     }
 
-    fn poll_swap(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        scope: &mut ViewScope,
-    ) -> Poll<Result<Option<ViewSwap>>> {
-        // One full turn around the ring, so every waiting body is polled
-        // before this view settles on pending.
-        let len = self.bodies.len();
-        let mut all_done = true;
-        for offset in 0..len {
-            let i = (self.next_swap_index + offset) % len;
-            let body = &mut self.bodies[i];
-            if body.done {
-                continue;
-            }
-            match Pin::new(&mut body.view).poll_swap(cx, scope) {
-                Poll::Pending => all_done = false,
-                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                Poll::Ready(Ok(None)) => body.done = true,
-                Poll::Ready(Ok(Some(swap))) => {
-                    self.next_swap_index = (i + 1) % len;
-                    return Poll::Ready(Ok(Some(swap)));
-                }
-            }
-        }
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+        let this = self.get_mut();
+        let swap = ready!(this.join.poll_swap(&mut this.bodies, cx))?;
+        Poll::Ready(Ok(swap.map(|(index, region)| {
+            this.reported = Some(index);
+            region
+        })))
+    }
 
-        if all_done {
-            Poll::Ready(Ok(None))
-        } else {
-            Poll::Pending
+    fn fmt_swap(self: Pin<&mut Self>) {
+        let this = self.get_mut();
+        let index = this
+            .reported
+            .take()
+            .expect("a replacement is written after it was reported");
+        this.bodies[index].as_mut().fmt_swap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+
+    use super::*;
+    use crate::internal::testing::{Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region};
+
+    fn looped(bodies: impl IntoIterator<Item = Leaf>) -> LoopView<Leaf> {
+        let mut view = LoopView::new();
+        for body in bodies {
+            view.push(body);
         }
+        view
+    }
+
+    #[test]
+    fn bodies_are_written_in_iteration_order() {
+        let mut view = pin!(looped([
+            Leaf::new("a").pending(1),
+            Leaf::new("b"),
+            Leaf::new("c")
+        ]));
+        assert!(poll_first(view.as_mut()).is_pending());
+        assert!(matches!(
+            poll_first(view.as_mut()),
+            Poll::Ready(Ok(Liveness::Static))
+        ));
+        assert_eq!(fmt_first(view.as_mut()), "abc");
+    }
+
+    #[test]
+    fn a_loop_without_bodies_writes_nothing() {
+        let mut view = pin!(looped([]));
+        assert!(matches!(
+            poll_first(view.as_mut()),
+            Poll::Ready(Ok(Liveness::Static))
+        ));
+        assert_eq!(fmt_first(view.as_mut()), "");
+    }
+
+    #[test]
+    fn live_bodies_take_turns() {
+        let mut view = pin!(looped([
+            Leaf::new("a").live(region(1), 2),
+            Leaf::new("b"),
+            Leaf::new("c").live(region(2), 1),
+        ]));
+        assert!(matches!(
+            poll_first(view.as_mut()),
+            Poll::Ready(Ok(Liveness::Live))
+        ));
+        assert_eq!(fmt_first(view.as_mut()), "abc");
+
+        let mut written = Vec::new();
+        while let Poll::Ready(Ok(Some(_))) = poll_swap(view.as_mut()) {
+            written.push(fmt_swap(view.as_mut()));
+        }
+        assert_eq!(written, ["a!", "c!", "a!"]);
     }
 }

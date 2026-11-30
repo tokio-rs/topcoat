@@ -1,13 +1,9 @@
-use std::{
-    future::poll_fn,
-    pin::Pin,
-    task::{Context, Poll},
-};
+use std::{future::poll_fn, pin::Pin};
 
 use topcoat_core::error::Result;
 
-use super::Answer;
-use crate::{Liveness, RegionId, View};
+use super::{Answer, Join};
+use crate::{Liveness, View};
 
 /// The child views of a body.
 ///
@@ -16,12 +12,7 @@ use crate::{Liveness, RegionId, View};
 /// [`updates`](Self::updates).
 pub struct Children<'a, const N: usize> {
     views: [Pin<&'a mut (dyn View + 'a)>; N],
-    /// `None` until the first content of the child is ready. A live child
-    /// turns static once it is done changing.
-    liveness: [Option<Liveness>; N],
-    /// The child polled first for the next replacement. It moves past each
-    /// child that reported one, so a busy child cannot starve the others.
-    next: usize,
+    join: Join<[Option<Liveness>; N]>,
 }
 
 impl<'a, const N: usize> Children<'a, N> {
@@ -30,8 +21,7 @@ impl<'a, const N: usize> Children<'a, N> {
     pub fn new(views: [Pin<&'a mut (dyn View + 'a)>; N]) -> Self {
         Self {
             views,
-            liveness: [None; N],
-            next: 0,
+            join: Join::new([None; N]),
         }
     }
 
@@ -42,7 +32,7 @@ impl<'a, const N: usize> Children<'a, N> {
     ///
     /// Returns the error of the first child that fails.
     pub async fn ready(&mut self) -> Result<()> {
-        let liveness = poll_fn(|cx| self.poll_first(cx)).await?;
+        let liveness = poll_fn(|cx| self.join.poll_first(&mut self.views, cx)).await?;
         Answer::First(liveness).give().await;
         Ok(())
     }
@@ -59,9 +49,10 @@ impl<'a, const N: usize> Children<'a, N> {
     ///
     /// Returns the error of the first child that fails.
     pub async fn updates(&mut self) -> Result<()> {
-        while self.any_live() {
+        while self.join.any_live() {
             Answer::pause().await;
-            let Some((index, region)) = poll_fn(|cx| self.poll_swap(cx)).await? else {
+            let swap = poll_fn(|cx| self.join.poll_swap(&mut self.views, cx)).await?;
+            let Some((index, region)) = swap else {
                 break;
             };
             Answer::Swap(region).give().await;
@@ -69,166 +60,20 @@ impl<'a, const N: usize> Children<'a, N> {
         }
         Ok(())
     }
-
-    /// Returns whether a child can still change.
-    fn any_live(&self) -> bool {
-        self.liveness.contains(&Some(Liveness::Live))
-    }
-
-    /// Polls every child whose first content is not ready, and resolves
-    /// once none is left.
-    fn poll_first(&mut self, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
-        let mut waiting = false;
-        for (view, liveness) in self.views.iter_mut().zip(&mut self.liveness) {
-            if liveness.is_none() {
-                match view.as_mut().poll_first(cx) {
-                    Poll::Ready(Ok(ready)) => *liveness = Some(ready),
-                    Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
-                    Poll::Pending => waiting = true,
-                }
-            }
-        }
-        if waiting {
-            Poll::Pending
-        } else if self.any_live() {
-            Poll::Ready(Ok(Liveness::Live))
-        } else {
-            Poll::Ready(Ok(Liveness::Static))
-        }
-    }
-
-    /// Polls the live children for a replacement and resolves to the first
-    /// one found with the index of its child, or to `None` once every child
-    /// is done changing.
-    fn poll_swap(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<(usize, RegionId)>>> {
-        for offset in 0..N {
-            let index = (self.next + offset) % N;
-            if self.liveness[index] != Some(Liveness::Live) {
-                continue;
-            }
-            match self.views[index].as_mut().poll_swap(cx) {
-                Poll::Ready(Ok(Some(region))) => {
-                    self.next = (index + 1) % N;
-                    return Poll::Ready(Ok(Some((index, region))));
-                }
-                Poll::Ready(Ok(None)) => self.liveness[index] = Some(Liveness::Static),
-                Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
-                Poll::Pending => {}
-            }
-        }
-        if self.any_live() {
-            Poll::Pending
-        } else {
-            Poll::Ready(Ok(None))
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{pin::pin, task::Waker};
-
-    use topcoat_core::{
-        error::Error,
-        identity::{Identity, SiteKey},
-    };
+    use std::{pin::pin, task::Poll};
 
     use super::*;
-    use crate::{Rendered, internal::BlockView};
-
-    fn region(ordinal: u32) -> RegionId {
-        RegionId::new(Identity::ROOT, SiteKey::new(file!(), 0, 0, ordinal))
-    }
-
-    /// A view that writes `text`, and `text` followed by `!` for each of
-    /// its replacements.
-    struct Leaf {
-        text: &'static str,
-        /// The polls that return pending before the first content is ready.
-        pending: usize,
-        /// The replacements left, or `None` for a static leaf.
-        replacements: Option<usize>,
-        region: RegionId,
-    }
-
-    impl Leaf {
-        fn new(text: &'static str) -> Self {
-            Self {
-                text,
-                pending: 0,
-                replacements: None,
-                region: region(0),
-            }
-        }
-
-        fn pending(mut self, polls: usize) -> Self {
-            self.pending = polls;
-            self
-        }
-
-        fn live(mut self, region: RegionId, replacements: usize) -> Self {
-            self.region = region;
-            self.replacements = Some(replacements);
-            self
-        }
-    }
-
-    impl View for Leaf {
-        fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
-            if self.pending > 0 {
-                self.pending -= 1;
-                return Poll::Pending;
-            }
-            Poll::Ready(Ok(match self.replacements {
-                Some(_) => Liveness::Live,
-                None => Liveness::Static,
-            }))
-        }
-
-        fn fmt_first(self: Pin<&mut Self>) {
-            Rendered::write(|f| f.write_str(self.text));
-        }
-
-        fn poll_swap(
-            mut self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<Option<RegionId>>> {
-            match &mut self.replacements {
-                Some(left) if *left > 0 => {
-                    *left -= 1;
-                    Poll::Ready(Ok(Some(self.region)))
-                }
-                _ => Poll::Ready(Ok(None)),
-            }
-        }
-
-        fn fmt_swap(self: Pin<&mut Self>) {
-            Rendered::write(|f| {
-                f.write_str(self.text);
-                f.write_str("!");
-            });
-        }
-    }
-
-    /// A view that fails.
-    struct Fails;
-
-    impl View for Fails {
-        fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
-            Poll::Ready(Err(Error::msg("boom")))
-        }
-
-        fn fmt_first(self: Pin<&mut Self>) {}
-
-        fn poll_swap(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<Option<RegionId>>> {
-            Poll::Ready(Ok(None))
-        }
-
-        fn fmt_swap(self: Pin<&mut Self>) {}
-    }
+    use crate::{
+        Rendered,
+        internal::{
+            BlockView,
+            testing::{Fails, Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region},
+        },
+    };
 
     /// A body that writes `[`, its two children separated by `|`, and `]`.
     fn pair<'a>(first: impl View + 'a, second: impl View + 'a) -> impl View + 'a {
@@ -247,22 +92,6 @@ mod tests {
 
             children.updates().await
         })
-    }
-
-    fn poll_first(view: Pin<&mut impl View>) -> Poll<Result<Liveness>> {
-        view.poll_first(&mut Context::from_waker(Waker::noop()))
-    }
-
-    fn poll_swap(view: Pin<&mut impl View>) -> Poll<Result<Option<RegionId>>> {
-        view.poll_swap(&mut Context::from_waker(Waker::noop()))
-    }
-
-    fn fmt_first(mut view: Pin<&mut impl View>) -> String {
-        Rendered::capture(|| view.as_mut().fmt_first()).html
-    }
-
-    fn fmt_swap(mut view: Pin<&mut impl View>) -> String {
-        Rendered::capture(|| view.as_mut().fmt_swap()).html
     }
 
     #[test]
