@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use topcoat_core::context::Cx;
 
-use crate::{PartsWriter, PromotedStr, StaticStr, Unescaped, buffer::ViewHandle};
+use crate::{Formatter, PromotedStr, StaticStr, Unescaped, buffer::ViewHandle};
 
 /// Converts a value used in node position into view parts.
 ///
@@ -21,126 +21,95 @@ use crate::{PartsWriter, PromotedStr, StaticStr, Unescaped, buffer::ViewHandle};
 /// })
 /// # }
 /// ```
-pub trait NodeViewParts {
+pub trait NodeFragment {
     /// Appends this value to the view being built.
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
 /// Renders nothing.
-impl NodeViewParts for () {
+impl NodeFragment for () {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, _parts: &mut PartsWriter<'_>) {}
+    fn fmt(self, _cx: &Cx, _f: &mut Formatter<'_>) {}
 }
 
-impl NodeViewParts for ViewHandle {
+impl NodeFragment for ViewHandle {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         parts.push_view_handle(self);
     }
 }
 
 macro_rules! impl_primitive {
     ($ty:ty, $method:ident) => {
-        impl NodeViewParts for $ty {
+        impl NodeFragment for $ty {
             #[inline]
-            fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-                parts.$method(self);
+            fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+                f.$method(self);
             }
         }
     };
     ($ty:ty, $method:ident, ref) => {
         impl_primitive!($ty, $method);
 
-        impl NodeViewParts for &$ty {
+        impl NodeFragment for &$ty {
             #[inline]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-                (*self).into_view_parts(cx, parts)
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+                (*self).fmt(cx, f)
             }
         }
     };
 }
 
-impl_primitive!(bool, push_bool, ref);
-impl_primitive!(char, push_char, ref);
-impl_primitive!(i8, push_i8, ref);
-impl_primitive!(i16, push_i16, ref);
-impl_primitive!(i32, push_i32, ref);
-impl_primitive!(i64, push_i64, ref);
-impl_primitive!(i128, push_i128, ref);
-impl_primitive!(isize, push_isize, ref);
-impl_primitive!(u8, push_u8, ref);
-impl_primitive!(u16, push_u16, ref);
-impl_primitive!(u32, push_u32, ref);
-impl_primitive!(u64, push_u64, ref);
-impl_primitive!(u128, push_u128, ref);
-impl_primitive!(usize, push_usize, ref);
-impl_primitive!(f32, push_f32, ref);
-impl_primitive!(f64, push_f64, ref);
-impl_primitive!(String, push_string);
+impl_primitive!(bool, write_bool, ref);
+impl_primitive!(char, write_char, ref);
+impl_primitive!(i8, write_i8, ref);
+impl_primitive!(i16, write_i16, ref);
+impl_primitive!(i32, write_i32, ref);
+impl_primitive!(i64, write_i64, ref);
+impl_primitive!(i128, write_i128, ref);
+impl_primitive!(isize, write_isize, ref);
+impl_primitive!(u8, write_u8, ref);
+impl_primitive!(u16, write_u16, ref);
+impl_primitive!(u32, write_u32, ref);
+impl_primitive!(u64, write_u64, ref);
+impl_primitive!(u128, write_u128, ref);
+impl_primitive!(usize, write_usize, ref);
+impl_primitive!(f32, write_f32, ref);
+impl_primitive!(f64, write_f64, ref);
+impl_primitive!(String, write_string);
 
-impl NodeViewParts for Cow<'static, str> {
+impl NodeFragment for Cow<'static, str> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        match self {
-            Cow::Borrowed(value) => parts.push_static_str(value),
-            Cow::Owned(value) => parts.push_string(value),
-        };
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl NodeViewParts for &str {
+impl NodeFragment for &str {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_str(self);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(self);
     }
 }
 
-impl NodeViewParts for PromotedStr {
+impl NodeFragment for Unescaped<String> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str(self.0);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(&self.0);
     }
 }
 
-impl NodeViewParts for StaticStr {
+impl NodeFragment for Unescaped<&'static str> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str(self.0);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(self.0);
     }
 }
 
-impl NodeViewParts for Unescaped<String> {
+impl NodeFragment for &String {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string_unescaped(self.0);
-    }
-}
-
-impl NodeViewParts for Unescaped<PromotedStr> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str_unescaped(self.0.0);
-    }
-}
-
-impl NodeViewParts for Unescaped<StaticStr> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0.0);
-    }
-}
-
-impl NodeViewParts for Unescaped<&'static str> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0);
-    }
-}
-
-impl NodeViewParts for &String {
-    #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.as_str().into_view_parts(cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        self.as_str().fmt(cx, f);
     }
 }
 
@@ -152,10 +121,10 @@ impl NodeViewParts for &String {
 /// code as text instead, render one of its accessors, such as
 /// [`as_u16`](StatusCode::as_u16).
 #[cfg(feature = "http")]
-impl NodeViewParts for StatusCode {
+impl NodeFragment for StatusCode {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_status_code(self);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_status_code(self);
     }
 }
 
@@ -166,10 +135,10 @@ impl NodeViewParts for StatusCode {
 /// nested content to override the entries the content declares, or after it
 /// to provide fallbacks.
 #[cfg(feature = "http")]
-impl NodeViewParts for HeaderMap {
+impl NodeFragment for HeaderMap {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_headers(self);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_headers(self);
     }
 }
 
@@ -177,60 +146,60 @@ impl NodeViewParts for HeaderMap {
 ///
 /// Equivalent to a [`HeaderMap`] holding just this entry.
 #[cfg(feature = "http")]
-impl NodeViewParts for (HeaderName, HeaderValue) {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+impl NodeFragment for (HeaderName, HeaderValue) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         let (name, value) = self;
         let mut headers = HeaderMap::with_capacity(1);
         headers.insert(name, value);
-        headers.into_view_parts(cx, parts);
+        headers.fmt(cx, f);
     }
 }
 
-impl<'b, T: ?Sized> NodeViewParts for &&'b T
+impl<'b, T: ?Sized> NodeFragment for &&'b T
 where
-    &'b T: NodeViewParts,
+    &'b T: NodeFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        (*self).into_view_parts(cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        (*self).fmt(cx, f);
     }
 }
 
-impl<T> NodeViewParts for Option<T>
+impl<T> NodeFragment for Option<T>
 where
-    T: NodeViewParts,
+    T: NodeFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if let Some(value) = self {
-            value.into_view_parts(cx, parts);
+            value.fmt(cx, f);
         }
     }
 }
 
-impl<T> NodeViewParts for Vec<T>
+impl<T> NodeFragment for Vec<T>
 where
-    T: NodeViewParts,
+    T: NodeFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         for value in self {
-            value.into_view_parts(cx, parts);
+            value.fmt(cx, f);
         }
     }
 }
 
 macro_rules! impl_tuple {
     ($($ty:ident),+) => {
-        impl<$($ty),+> NodeViewParts for ($($ty,)+)
+        impl<$($ty),+> NodeFragment for ($($ty,)+)
         where
-            $($ty: NodeViewParts,)+
+            $($ty: NodeFragment,)+
         {
             #[inline]
             #[allow(non_snake_case)]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
                 let ($($ty,)+) = self;
-                $($ty.into_view_parts(cx, parts);)+
+                $($ty.fmt(cx, f);)+
             }
         }
     };

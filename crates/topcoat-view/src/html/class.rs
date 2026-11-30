@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use topcoat_core::context::Cx;
 
-use crate::{AttributeValueViewParts, PartsWriter, PromotedStr, StaticStr, Unescaped};
+use crate::{AttributeValueFragment, Formatter, PromotedStr, StaticStr, Unescaped};
 
 /// Converts a value used as a class list entry into view parts.
 ///
@@ -12,7 +12,7 @@ use crate::{AttributeValueViewParts, PartsWriter, PromotedStr, StaticStr, Unesca
 ///
 /// [`is_present`](Self::is_present) controls whether an entry contributes
 /// text and a separator. For example, `None` and empty strings are absent.
-pub trait ClassViewParts {
+pub trait ClassFragment {
     /// Returns whether this value contributes to the class list.
     ///
     /// An absent value is skipped entirely and does not produce a separating
@@ -20,111 +20,60 @@ pub trait ClassViewParts {
     fn is_present(&self) -> bool;
 
     /// Appends this value to the class list being built.
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
-impl ClassViewParts for &str {
+impl ClassFragment for &str {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_str(self);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(self);
     }
 }
 
-impl ClassViewParts for String {
+impl ClassFragment for String {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl ClassViewParts for &String {
+impl ClassFragment for &String {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        ClassViewParts::into_view_parts(self.as_str(), cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        ClassFragment::fmt(self.as_str(), cx, f);
     }
 }
 
-impl ClassViewParts for PromotedStr {
-    #[inline]
-    fn is_present(&self) -> bool {
-        !self.0.is_empty()
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str(self.0);
-    }
-}
-
-impl ClassViewParts for StaticStr {
-    #[inline]
-    fn is_present(&self) -> bool {
-        !self.0.is_empty()
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str(self.0);
-    }
-}
-
-impl ClassViewParts for Unescaped<PromotedStr> {
-    #[inline]
-    fn is_present(&self) -> bool {
-        !self.0.0.is_empty()
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str_unescaped(self.0.0);
-    }
-}
-
-impl ClassViewParts for Unescaped<StaticStr> {
-    #[inline]
-    fn is_present(&self) -> bool {
-        !self.0.0.is_empty()
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0.0);
-    }
-}
-
-impl ClassViewParts for Cow<'static, str> {
+impl ClassFragment for Cow<'static, str> {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        match self {
-            Cow::Borrowed(value) => parts.push_static_str(value),
-            Cow::Owned(value) => parts.push_string(value),
-        };
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl<T> ClassViewParts for Option<T>
+impl<T> ClassFragment for Option<T>
 where
-    T: ClassViewParts,
+    T: ClassFragment,
 {
     #[inline]
     fn is_present(&self) -> bool {
@@ -132,9 +81,9 @@ where
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if let Some(value) = self {
-            value.into_view_parts(cx, parts);
+            value.fmt(cx, f);
         }
     }
 }
@@ -150,10 +99,10 @@ pub enum ClassBranch<A, B> {
     Else(B),
 }
 
-impl<A, B> ClassViewParts for ClassBranch<A, B>
+impl<A, B> ClassFragment for ClassBranch<A, B>
 where
-    A: ClassViewParts,
-    B: ClassViewParts,
+    A: ClassFragment,
+    B: ClassFragment,
 {
     #[inline]
     fn is_present(&self) -> bool {
@@ -164,10 +113,10 @@ where
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         match self {
-            Self::Then(inner) => inner.into_view_parts(cx, parts),
-            Self::Else(inner) => inner.into_view_parts(cx, parts),
+            Self::Then(inner) => inner.fmt(cx, f),
+            Self::Else(inner) => inner.fmt(cx, f),
         }
     }
 }
@@ -176,14 +125,14 @@ where
 ///
 /// Absent entries are skipped without producing a separator.
 pub struct ClassWriter<'a, 'b> {
-    parts: &'b mut PartsWriter<'a>,
+    parts: &'b mut Formatter<'a>,
     first: bool,
 }
 
 impl<'a, 'b> ClassWriter<'a, 'b> {
     /// Creates a writer over `parts` with no entries written yet.
     #[inline]
-    pub(crate) fn new(parts: &'b mut PartsWriter<'a>) -> Self {
+    pub(crate) fn new(parts: &'b mut Formatter<'a>) -> Self {
         Self { parts, first: true }
     }
 
@@ -193,12 +142,12 @@ impl<'a, 'b> ClassWriter<'a, 'b> {
     /// An absent entry (for example [`None`] or an empty string) is skipped
     /// entirely.
     #[inline]
-    pub fn entry(&mut self, cx: &Cx, value: impl ClassViewParts) -> &mut Self {
+    pub fn entry(&mut self, cx: &Cx, value: impl ClassFragment) -> &mut Self {
         if value.is_present() {
             if !self.first {
                 self.parts.push_promoted_str(&" ");
             }
-            value.into_view_parts(cx, self.parts);
+            value.fmt(cx, self.parts);
             self.first = false;
         }
         self
@@ -218,7 +167,7 @@ pub trait ClassEntries {
 
 impl<T> ClassEntries for T
 where
-    T: ClassViewParts,
+    T: ClassFragment,
 {
     #[inline]
     fn any_present(&self) -> bool {
@@ -332,7 +281,7 @@ impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12);
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Class<T>(pub T);
 
-impl<T> AttributeValueViewParts for Class<T>
+impl<T> AttributeValueFragment for Class<T>
 where
     T: ClassEntries,
 {
@@ -342,12 +291,12 @@ where
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         self.0.write_entries(cx, &mut ClassWriter::new(parts));
     }
 }
 
-impl<T> ClassViewParts for Class<T>
+impl<T> ClassFragment for Class<T>
 where
     T: ClassEntries,
 {
@@ -357,7 +306,7 @@ where
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         // The surrounding class list has already written any separator for
         // this entry, so the nested list starts fresh and only separates its
         // own entries.

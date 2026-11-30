@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use topcoat_core::context::Cx;
 
 use crate::{
-    Captured, ClassViewParts, HtmlContext, PartsWriter, PromotedStr, StaticStr, Unescaped,
+    Captured, ClassFragment, HtmlContext, Formatter, PromotedStr, StaticStr, Unescaped,
 };
 
 /// Converts a value used as an attribute value into view parts.
@@ -28,7 +28,7 @@ use crate::{
 /// whole attribute, while `true` renders the attribute with an empty value (`disabled=""`).
 ///
 /// [boolean HTML attributes]: https://developer.mozilla.org/en-US/docs/Glossary/Boolean/HTML
-pub trait AttributeValueViewParts {
+pub trait AttributeValueFragment {
     /// Returns whether the containing attribute should be rendered.
     ///
     /// For [boolean HTML attributes], a false value must be omitted from the markup entirely.
@@ -37,196 +37,145 @@ pub trait AttributeValueViewParts {
     fn attribute_present(&self) -> bool;
 
     /// Appends this attribute value to the view being built.
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
 macro_rules! impl_primitive {
     ($ty:ty, $method:ident) => {
-        impl AttributeValueViewParts for $ty {
+        impl AttributeValueFragment for $ty {
             #[inline]
             fn attribute_present(&self) -> bool {
                 true
             }
 
             #[inline]
-            fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-                parts.$method(self);
+            fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+                f.$method(self);
             }
         }
     };
     ($ty:ty, $method:ident, ref) => {
         impl_primitive!($ty, $method);
 
-        impl AttributeValueViewParts for &$ty {
+        impl AttributeValueFragment for &$ty {
             #[inline]
             fn attribute_present(&self) -> bool {
                 (*self).attribute_present()
             }
 
             #[inline]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-                (*self).into_view_parts(cx, parts);
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+                (*self).fmt(cx, f);
             }
         }
     };
 }
 
-impl_primitive!(char, push_char, ref);
-impl_primitive!(i8, push_i8, ref);
-impl_primitive!(i16, push_i16, ref);
-impl_primitive!(i32, push_i32, ref);
-impl_primitive!(i64, push_i64, ref);
-impl_primitive!(i128, push_i128, ref);
-impl_primitive!(isize, push_isize, ref);
-impl_primitive!(u8, push_u8, ref);
-impl_primitive!(u16, push_u16, ref);
-impl_primitive!(u32, push_u32, ref);
-impl_primitive!(u64, push_u64, ref);
-impl_primitive!(u128, push_u128, ref);
-impl_primitive!(usize, push_usize, ref);
-impl_primitive!(f32, push_f32, ref);
-impl_primitive!(f64, push_f64, ref);
-impl_primitive!(String, push_string);
+impl_primitive!(char, write_char, ref);
+impl_primitive!(i8, write_i8, ref);
+impl_primitive!(i16, write_i16, ref);
+impl_primitive!(i32, write_i32, ref);
+impl_primitive!(i64, write_i64, ref);
+impl_primitive!(i128, write_i128, ref);
+impl_primitive!(isize, write_isize, ref);
+impl_primitive!(u8, write_u8, ref);
+impl_primitive!(u16, write_u16, ref);
+impl_primitive!(u32, write_u32, ref);
+impl_primitive!(u64, write_u64, ref);
+impl_primitive!(u128, write_u128, ref);
+impl_primitive!(usize, write_usize, ref);
+impl_primitive!(f32, write_f32, ref);
+impl_primitive!(f64, write_f64, ref);
+impl_primitive!(String, write_string);
 
-impl AttributeValueViewParts for Cow<'static, str> {
+impl AttributeValueFragment for Cow<'static, str> {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        match self {
-            Cow::Borrowed(value) => parts.push_static_str(value),
-            Cow::Owned(value) => parts.push_string(value),
-        };
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl AttributeValueViewParts for &str {
+impl AttributeValueFragment for &str {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_str(self);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(self);
     }
 }
 
-impl AttributeValueViewParts for PromotedStr {
+impl AttributeValueFragment for Unescaped<String> {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str(self.0);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(&self.0);
     }
 }
 
-impl AttributeValueViewParts for StaticStr {
+impl AttributeValueFragment for Unescaped<&'static str> {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str(self.0);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(self.0);
     }
 }
 
-impl AttributeValueViewParts for Unescaped<String> {
-    #[inline]
-    fn attribute_present(&self) -> bool {
-        true
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string_unescaped(self.0);
-    }
-}
-
-impl AttributeValueViewParts for Unescaped<&'static str> {
-    #[inline]
-    fn attribute_present(&self) -> bool {
-        true
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0);
-    }
-}
-
-impl AttributeValueViewParts for Unescaped<PromotedStr> {
-    #[inline]
-    fn attribute_present(&self) -> bool {
-        true
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str_unescaped(self.0.0);
-    }
-}
-
-impl AttributeValueViewParts for Unescaped<StaticStr> {
-    #[inline]
-    fn attribute_present(&self) -> bool {
-        true
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0.0);
-    }
-}
-
-impl AttributeValueViewParts for &String {
+impl AttributeValueFragment for &String {
     #[inline]
     fn attribute_present(&self) -> bool {
         self.as_str().attribute_present()
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        AttributeValueViewParts::into_view_parts(self.as_str(), cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        AttributeValueFragment::fmt(self.as_str(), cx, f);
     }
 }
 
-impl AttributeValueViewParts for bool {
+impl AttributeValueFragment for bool {
     #[inline]
     fn attribute_present(&self) -> bool {
         *self
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, _parts: &mut PartsWriter<'_>) {
+    fn fmt(self, _cx: &Cx, _f: &mut Formatter<'_>) {
         // A true value renders the attribute with an empty value
         // (`disabled=""`), matching the boolean HTML attribute convention.
     }
 }
 
-impl AttributeValueViewParts for &bool {
+impl AttributeValueFragment for &bool {
     #[inline]
     fn attribute_present(&self) -> bool {
         (*self).attribute_present()
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        (*self).into_view_parts(cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        (*self).fmt(cx, f);
     }
 }
 
-impl<'b, T: ?Sized> AttributeValueViewParts for &&'b T
+impl<'b, T: ?Sized> AttributeValueFragment for &&'b T
 where
-    &'b T: AttributeValueViewParts,
+    &'b T: AttributeValueFragment,
 {
     #[inline]
     fn attribute_present(&self) -> bool {
@@ -234,34 +183,34 @@ where
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        (*self).into_view_parts(cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        (*self).fmt(cx, f);
     }
 }
 
-impl<T> AttributeValueViewParts for Option<T>
+impl<T> AttributeValueFragment for Option<T>
 where
-    T: AttributeValueViewParts,
+    T: AttributeValueFragment,
 {
     #[inline]
     fn attribute_present(&self) -> bool {
         self.as_ref()
-            .is_some_and(AttributeValueViewParts::attribute_present)
+            .is_some_and(AttributeValueFragment::attribute_present)
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if let Some(value) = self {
-            value.into_view_parts(cx, parts);
+            value.fmt(cx, f);
         }
     }
 }
 
 macro_rules! impl_tuple {
     ($($ty:ident),+) => {
-        impl<$($ty),+> AttributeValueViewParts for ($($ty,)+)
+        impl<$($ty),+> AttributeValueFragment for ($($ty,)+)
         where
-            $($ty: AttributeValueViewParts,)+
+            $($ty: AttributeValueFragment,)+
         {
             #[inline]
             #[allow(non_snake_case)]
@@ -272,9 +221,9 @@ macro_rules! impl_tuple {
 
             #[inline]
             #[allow(non_snake_case)]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
                 let ($($ty,)+) = self;
-                $($ty.into_view_parts(cx, parts);)+
+                $($ty.fmt(cx, f);)+
             }
         }
     };

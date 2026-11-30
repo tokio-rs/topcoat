@@ -5,7 +5,7 @@ use std::{
 
 use topcoat_core::context::Cx;
 
-use crate::{Captured, HtmlContext, PartsWriter, PromotedStr, StaticStr, Unescaped};
+use crate::{Captured, HtmlContext, Formatter, PromotedStr, StaticStr, Unescaped};
 
 /// Converts a value used as an attribute key into view parts.
 ///
@@ -22,95 +22,67 @@ use crate::{Captured, HtmlContext, PartsWriter, PromotedStr, StaticStr, Unescape
 /// })
 /// # }
 /// ```
-pub trait AttributeKeyViewParts {
+pub trait AttributeKeyFragment {
     /// Appends this attribute key to the view being built.
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
-impl AttributeKeyViewParts for String {
+impl AttributeKeyFragment for String {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl AttributeKeyViewParts for &str {
+impl AttributeKeyFragment for &str {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_str(self);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(self);
     }
 }
 
-impl AttributeKeyViewParts for PromotedStr {
+impl AttributeKeyFragment for Unescaped<String> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str(self.0);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(&self.0);
     }
 }
 
-impl AttributeKeyViewParts for StaticStr {
+impl AttributeKeyFragment for Unescaped<&'static str> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str(self.0);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(self.0);
     }
 }
 
-impl AttributeKeyViewParts for Unescaped<String> {
+impl AttributeKeyFragment for &String {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string_unescaped(self.0);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        self.as_str().fmt(cx, f);
     }
 }
 
-impl AttributeKeyViewParts for Unescaped<&'static str> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0);
-    }
-}
-
-impl AttributeKeyViewParts for Unescaped<PromotedStr> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str_unescaped(self.0.0);
-    }
-}
-
-impl AttributeKeyViewParts for Unescaped<StaticStr> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0.0);
-    }
-}
-
-impl AttributeKeyViewParts for &String {
-    #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.as_str().into_view_parts(cx, parts);
-    }
-}
-
-impl<'b, T: ?Sized> AttributeKeyViewParts for &&'b T
+impl<'b, T: ?Sized> AttributeKeyFragment for &&'b T
 where
-    &'b T: AttributeKeyViewParts,
+    &'b T: AttributeKeyFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        (*self).into_view_parts(cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        (*self).fmt(cx, f);
     }
 }
 
 macro_rules! impl_tuple {
     ($($ty:ident),+) => {
-        impl<$($ty),+> AttributeKeyViewParts for ($($ty,)+)
+        impl<$($ty),+> AttributeKeyFragment for ($($ty,)+)
         where
-            $($ty: AttributeKeyViewParts,)+
+            $($ty: AttributeKeyFragment,)+
         {
             #[inline]
             #[allow(non_snake_case)]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
                 let ($($ty,)+) = self;
-                $($ty.into_view_parts(cx, parts);)+
+                $($ty.fmt(cx, f);)+
             }
         }
     };

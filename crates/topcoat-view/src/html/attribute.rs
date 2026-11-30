@@ -9,7 +9,7 @@ pub use key::*;
 use topcoat_core::context::Cx;
 pub use value::*;
 
-use crate::{HtmlContext, PartsWriter};
+use crate::{HtmlContext, Formatter};
 
 /// A single HTML attribute.
 ///
@@ -47,76 +47,76 @@ impl<K, V> Attribute<K, V> {
 ///
 /// The emitted view parts must contain a leading space for each attribute to separate them from
 /// the element name or preceding attributes.
-pub trait AttributeViewParts {
+pub trait AttributeFragment {
     /// Appends zero or more attributes to the view being built.
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
-impl<K, V> AttributeViewParts for Attribute<K, V>
+impl<K, V> AttributeFragment for Attribute<K, V>
 where
-    K: AttributeKeyViewParts,
-    V: AttributeValueViewParts,
+    K: AttributeKeyFragment,
+    V: AttributeValueFragment,
 {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if self.value.attribute_present() {
-            parts.push_promoted_str_unescaped(&" ");
-            parts.in_context(HtmlContext::AttributeKey, |parts| {
-                self.key.into_view_parts(cx, parts);
+            f.write_str_unescaped(" ");
+            f.in_context(HtmlContext::AttributeKey, |f| {
+                self.key.fmt(cx, f);
             });
-            parts.push_promoted_str_unescaped(&"=\"");
-            parts.in_context(HtmlContext::AttributeValue, |parts| {
-                self.value.into_view_parts(cx, parts);
+            f.write_str_unescaped("=\"");
+            f.in_context(HtmlContext::AttributeValue, |f| {
+                self.value.fmt(cx, f);
             });
-            parts.push_promoted_str_unescaped(&"\"");
+            f.write_str_unescaped("\"");
         }
     }
 }
 
-impl<T> AttributeViewParts for Option<T>
+impl<T> AttributeFragment for Option<T>
 where
-    T: AttributeViewParts,
+    T: AttributeFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if let Some(value) = self {
-            value.into_view_parts(cx, parts);
+            value.fmt(cx, f);
         }
     }
 }
 
-impl<T> AttributeViewParts for Vec<T>
+impl<T> AttributeFragment for Vec<T>
 where
-    T: AttributeViewParts,
+    T: AttributeFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         for value in self {
-            value.into_view_parts(cx, parts);
+            value.fmt(cx, f);
         }
     }
 }
 
-impl<'b, T: ?Sized> AttributeViewParts for &&'b T
+impl<'b, T: ?Sized> AttributeFragment for &&'b T
 where
-    &'b T: AttributeViewParts,
+    &'b T: AttributeFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        (*self).into_view_parts(cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        (*self).fmt(cx, f);
     }
 }
 
 macro_rules! impl_tuple {
     ($($ty:ident),+) => {
-        impl<$($ty),+> AttributeViewParts for ($($ty,)+)
+        impl<$($ty),+> AttributeFragment for ($($ty,)+)
         where
-            $($ty: AttributeViewParts,)+
+            $($ty: AttributeFragment,)+
         {
             #[inline]
             #[allow(non_snake_case)]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
                 let ($($ty,)+) = self;
-                $($ty.into_view_parts(cx, parts);)+
+                $($ty.fmt(cx, f);)+
             }
         }
     };
@@ -140,7 +140,7 @@ mod tests {
     use super::*;
     use crate::internal::Builder;
 
-    fn render(attribute: impl AttributeViewParts) -> String {
+    fn render(attribute: impl AttributeFragment) -> String {
         let cx = Cx::new();
         Builder::build(&cx, |b| b.attributes(attribute)).render(&cx)
     }
