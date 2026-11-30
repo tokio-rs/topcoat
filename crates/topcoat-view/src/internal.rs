@@ -1,23 +1,23 @@
+mod block_view;
 mod builder;
 mod capture;
+mod children;
 mod either_view;
 mod error_boundary_view;
-mod join_view;
 mod live_view;
 mod loop_view;
-mod move_view;
 mod node_classify;
 mod suspense_view;
 mod then_view;
 
+pub use block_view::*;
 pub use builder::*;
 pub use capture::*;
+pub use children::*;
 pub use either_view::*;
 pub use error_boundary_view::*;
-pub use join_view::*;
 pub use live_view::*;
 pub use loop_view::*;
-pub use move_view::*;
 pub use node_classify::*;
 pub use suspense_view::*;
 pub use then_view::*;
