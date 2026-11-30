@@ -272,7 +272,10 @@ mod tests {
             Rendered::write(|f| f.write_str("content"));
         }
 
-        fn poll_swap(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
+        fn poll_swap(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<Option<Swap>>> {
             if mem::replace(&mut self.polled_swap, true) {
                 return Poll::Ready(Ok(None));
             }
@@ -466,10 +469,7 @@ mod tests {
         }
 
         impl View for OnceProbe {
-            fn poll_first(
-                mut self: Pin<&mut Self>,
-                _cx: &mut Context<'_>,
-            ) -> Poll<Result<First>> {
+            fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
                 Self::hoist_twice();
                 if mem::replace(&mut self.polled_first, true) {
                     Poll::Ready(Ok(First {
