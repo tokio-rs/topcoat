@@ -141,6 +141,19 @@ impl<'a> Formatter<'a> {
         self.write_str_unescaped("-->");
     }
 
+    /// Writes rendered HTML verbatim and declares its status code and
+    /// headers.
+    pub(crate) fn write_rendered(&mut self, rendered: Rendered) {
+        self.write_str_unescaped(&rendered.html);
+        #[cfg(feature = "http")]
+        {
+            if let Some(status_code) = rendered.status_code {
+                self.write_status_code(status_code);
+            }
+            self.write_headers(rendered.headers);
+        }
+    }
+
     /// Writes the marker that starts the region `region`.
     ///
     /// # Panics

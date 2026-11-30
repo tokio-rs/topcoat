@@ -36,14 +36,7 @@ impl NodeFragment for () {
 impl NodeFragment for Rendered {
     #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
-        f.write_str_unescaped(&self.html);
-        #[cfg(feature = "http")]
-        {
-            if let Some(status_code) = self.status_code {
-                f.write_status_code(status_code);
-            }
-            f.write_headers(self.headers);
-        }
+        f.write_rendered(self);
     }
 }
 

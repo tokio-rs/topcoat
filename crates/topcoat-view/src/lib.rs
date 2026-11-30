@@ -1,6 +1,5 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-mod buffer;
 mod child;
 mod component;
 mod css;
@@ -16,7 +15,6 @@ pub mod svg;
 mod unescaped;
 mod view;
 
-pub use buffer::*;
 pub use child::*;
 pub use component::*;
 pub use css::*;
