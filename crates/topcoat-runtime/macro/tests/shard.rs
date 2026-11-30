@@ -94,15 +94,15 @@ async fn region_probe(cx: &Cx) -> Result<impl View> {
 /// collects the region id and HTML of every update in order.
 async fn drive(view: impl View) -> (String, Vec<(String, String)>) {
     let mut view = pin!(view);
-    let liveness = poll_fn(|task| view.as_mut().poll_first(task))
+    let first = poll_fn(|task| view.as_mut().poll_first(task))
         .await
         .unwrap();
     let html = Rendered::capture(|| view.as_mut().fmt_first()).html;
     let mut swaps = Vec::new();
-    if liveness == Liveness::Live {
-        while let Some(region) = poll_fn(|task| view.as_mut().poll_swap(task)).await.unwrap() {
+    if first.liveness == Liveness::Live {
+        while let Some(swap) = poll_fn(|task| view.as_mut().poll_swap(task)).await.unwrap() {
             let replacement = Rendered::capture(|| view.as_mut().fmt_swap()).html;
-            swaps.push((region.to_string(), replacement));
+            swaps.push((swap.region.to_string(), replacement));
         }
     }
     (html, swaps)
