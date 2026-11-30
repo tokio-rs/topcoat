@@ -5,7 +5,7 @@ use topcoat_core_grammar::common::{lenient, paths::topcoat_view};
 
 use crate::view::hir::{
     Bindings, Scope,
-    emit::{Emit, Emitter},
+    emit::{Body, Emit},
 };
 
 /// A `match` whose arm bodies are lowered into nested scopes.
@@ -15,48 +15,29 @@ pub(crate) struct MatchExpr {
 }
 
 impl Emit for MatchExpr {
-    fn emit(&self, emitter: &mut Emitter) {
-        let ident = emitter.fresh_ident();
+    fn emit(&self, body: &mut Body) {
+        let ident = body.fresh_ident();
         let expr = &self.expr;
 
-        if !self.arms.iter().any(|arm| arm.body.is_async()) {
-            // The taken arm builds its block right inside the arm, where
-            // its pattern's bindings are alive.
-            let arms = self.arms.iter().map(|arm| {
-                let pat = &arm.pat;
-                let guard = arm.guard.as_ref().map(|guard| quote! { if #guard });
-                let body = arm.body.emit_block();
-                quote! { #pat #guard => #body }
-            });
-
-            emitter.hoist(quote! {
-                let #ident = match #expr {
-                    #(#arms,)*
-                };
-            });
-            emitter.burst(quote! { __b.view(#ident); });
-            return;
-        }
-
-        // The arm bodies build views of different types; nested
-        // `EitherView`s unify them, and only the taken arm is driven as this
-        // position's unit. The arm's view takes its pattern's bindings with
-        // it.
+        // The arms are views of different types, which nested `EitherView`s
+        // unify. Each arm owns the bindings of its own pattern.
         let arm_count = self.arms.len();
         let arms = self.arms.iter().enumerate().map(|(index, arm)| {
             let pat = &arm.pat;
             let guard = arm.guard.as_ref().map(|guard| quote! { if #guard });
-            let body = arm.body.emit_captured(&Bindings::of_pattern(pat));
-            let body = nest_either(body, index, arm_count);
-            quote! { #pat #guard => #body }
+            let view = arm
+                .body
+                .emit_captured(&Bindings::of_pattern(pat), &TokenStream::new());
+            let view = nest_either(view, index, arm_count);
+            quote! { #pat #guard => #view }
         });
 
-        emitter.hoist(quote! {
+        body.evaluate(quote! {
             let #ident = match #expr {
                 #(#arms,)*
             };
         });
-        emitter.unit(Span::call_site(), &ident);
+        body.child(Span::call_site(), &ident);
     }
 }
 
@@ -90,6 +71,73 @@ pub(crate) struct MatchArm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::hir::ViewBuilder;
+
+    fn rendered(builder: ViewBuilder) -> String {
+        builder.finish().emit_view().to_string()
+    }
+
+    #[test]
+    fn the_taken_arm_is_a_child_of_the_body() {
+        let mut builder = ViewBuilder::new();
+        builder.match_expr(&syn::parse_quote!(v), |arms| {
+            arms.arm(&syn::parse_quote!(A), None, |body| {
+                body.str_unescaped("a");
+            });
+            arms.arm(
+                &syn::parse_quote!(B),
+                Some(&syn::parse_quote!(flag)),
+                |body| {
+                    body.str_unescaped("b");
+                },
+            );
+        });
+        let out = rendered(builder);
+        assert!(out.contains("let __expr0 = match v {"), "{out}");
+        assert!(out.contains("A =>"), "{out}");
+        assert!(out.contains("B if flag =>"), "{out}");
+        assert!(out.contains("Children :: new ([__expr0])"), "{out}");
+    }
+
+    #[test]
+    fn three_arms_nest_their_eithers() {
+        let mut builder = ViewBuilder::new();
+        builder.match_expr(&syn::parse_quote!(v), |arms| {
+            for (pat, text) in [("A", "a"), ("B", "b"), ("C", "c")] {
+                arms.arm(&syn::parse_str(pat).unwrap(), None, |body| {
+                    body.str_unescaped(text);
+                });
+            }
+        });
+        let out = rendered(builder);
+        let either = quote! { #topcoat_view::internal::EitherView }.to_string();
+        assert!(out.contains(&format!("{either} :: left (")), "{out}");
+        assert!(
+            out.contains(&format!("{either} :: right ({either} :: left (")),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!("{either} :: right ({either} :: right (")),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn an_arm_owns_the_bindings_of_its_pattern() {
+        let mut builder = ViewBuilder::new();
+        builder.match_expr(&syn::parse_quote!(v), |arms| {
+            arms.arm(&syn::parse_quote!(Some(status)), None, |body| {
+                body.str_unescaped("a");
+            });
+            arms.arm(&syn::parse_quote!(None), None, |body| {
+                body.str_unescaped("b");
+            });
+        });
+        let out = rendered(builder);
+        assert!(out.contains("Capture ((status ,))"), "{out}");
+        // The arm that binds nothing captures nothing.
+        assert_eq!(out.matches("Capture (").count(), 1, "{out}");
+    }
 
     /// The `left` (`false`) and `right` (`true`) steps from the root of the
     /// `EitherView` tree down to an arm's view.

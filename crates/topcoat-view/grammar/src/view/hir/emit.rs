@@ -3,199 +3,164 @@ use quote::{TokenStreamExt, format_ident, quote, quote_spanned};
 use syn::Ident;
 use topcoat_core_grammar::common::paths::topcoat_view;
 
-/// HIR nodes that emit themselves into the two phases of an [`Emitter`].
+/// HIR nodes that add themselves to the [`Body`] of their scope.
 pub(crate) trait Emit {
-    fn emit(&self, emitter: &mut Emitter);
+    fn emit(&self, body: &mut Body);
 }
 
-/// Collects the two phases a view template expands to.
+/// Collects what the nodes of one scope add to the body of its view.
 ///
-/// The hoist phase evaluates expressions in source order and binds their
-/// results to fresh identifiers. The burst phase writes an instruction
-/// block synchronously using those bindings.
-///
-/// Scopes with dynamic nodes use a `JoinView`. It polls each node as a
-/// unit, then runs the burst with the resolved content. Later updates
-/// stream through the join.
-///
-/// Scopes without dynamic nodes build synchronously. Their hoist and burst
-/// phases run together where the scope is evaluated.
-pub(crate) struct Emitter {
-    hoist: TokenStream,
-    burst: TokenStream,
+/// A body has four parts. It evaluates the scope's expressions in source
+/// order, waits for its child views, writes its content in source order,
+/// and passes on the replacements of its child views.
+pub(crate) struct Body {
+    /// The statements that evaluate the scope's expressions.
+    evaluate: TokenStream,
+    /// What the scope writes, in source order.
+    write: Vec<Write>,
+    /// The bindings of the child views, in position order.
+    children: Vec<Ident>,
     counter: u32,
-    /// Whether the scope builds synchronously instead of as a join.
-    sync: bool,
-    /// The hoisted bindings joined as units, in position order.
-    units: Vec<Ident>,
 }
 
-impl Emitter {
-    pub(super) fn new(sync: bool) -> Self {
+impl Body {
+    pub(super) fn new() -> Self {
         Self {
-            hoist: TokenStream::new(),
-            burst: TokenStream::new(),
+            evaluate: TokenStream::new(),
+            write: Vec::new(),
+            children: Vec::new(),
             counter: 0,
-            sync,
-            units: Vec::new(),
         }
     }
 
-    /// Returns a fresh identifier for a hoisted binding.
+    /// Returns a fresh identifier for a binding of the evaluate part.
     pub(super) fn fresh_ident(&mut self) -> Ident {
         let ident = format_ident!("__expr{}", self.counter);
         self.counter += 1;
         ident
     }
 
-    /// Appends statements to the hoist phase.
-    pub(super) fn hoist(&mut self, tokens: TokenStream) {
-        self.hoist.append_all(tokens);
+    /// Appends statements to the evaluate part.
+    pub(super) fn evaluate(&mut self, tokens: TokenStream) {
+        self.evaluate.append_all(tokens);
     }
 
-    /// Appends pushes on the `__b` builder to the burst phase.
-    pub(super) fn burst(&mut self, tokens: TokenStream) {
-        self.burst.append_all(tokens);
+    /// Appends statements on the formatter `__f` to the write part.
+    pub(super) fn write(&mut self, tokens: TokenStream) {
+        if let Some(Write::Formatter(block)) = self.write.last_mut() {
+            block.append_all(tokens);
+        } else {
+            self.write.push(Write::Formatter(tokens));
+        }
     }
 
-    /// Registers the hoisted binding `ident` as a joined unit and splices
-    /// the content the join resolves for it into the burst.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the scope builds synchronously: a synchronous scope has no
-    /// join to drive units.
-    pub(super) fn unit(&mut self, span: Span, ident: &Ident) {
-        assert!(!self.sync, "a synchronous scope joins no units");
-        let view = format_ident!("__view{}", self.units.len());
-        self.units.push(ident.clone());
-        self.burst(quote_spanned! {span=>
-            __b.view(#view);
+    /// Makes the view bound to `ident` in the evaluate part a child of the
+    /// body, written at the current place of the write part.
+    pub(super) fn child(&mut self, span: Span, ident: &Ident) {
+        self.evaluate(quote_spanned! {span=>
+            let #ident = ::core::pin::pin!(#ident);
         });
-    }
-
-    /// Returns a block that runs the hoist phase, builds the template's
-    /// `JoinView` against the `cx` context in scope, and ends with `tail`
-    /// applied to the join expression.
-    ///
-    /// Units form a balanced tree of `JoinPair`s, so the join's type nests
-    /// only logarithmically deep in the number of units. Their contents use
-    /// the same structure and bind to the `__view` identifiers read by the
-    /// burst.
-    /// The burst owns its captured bindings. `tail` can consume the view
-    /// before anything borrowed by those bindings leaves scope.
-    pub(super) fn finish(self, tail: impl FnOnce(TokenStream) -> TokenStream) -> TokenStream {
-        let units = balanced(
-            &self.units,
-            &|ident| quote! { #topcoat_view::internal::JoinUnit::new(#ident) },
-            &|left, right| quote! { #topcoat_view::internal::JoinPair::new(#left, #right) },
-        );
-        let views = (0..self.units.len())
-            .map(|index| format_ident!("__view{index}"))
-            .collect::<Vec<_>>();
-        let contents = balanced(
-            &views,
-            &|view| quote! { #view },
-            &|left, right| quote! { (#left, #right) },
-        );
-        let hoist = &self.hoist;
-        let burst = &self.burst;
-        let tail = tail(quote! {
-            #topcoat_view::internal::JoinView::new(
-                cx,
-                #units,
-                move |__b, #contents| {
-                    #burst
-                },
-            )
+        self.write.push(Write::Child {
+            index: self.children.len(),
+            span,
         });
-        quote! {{
-            #hoist
-            #tail
-        }}
+        self.children.push(ident.clone());
     }
 
-    /// Returns a block that runs the hoist phase and then builds the
-    /// scope's instruction block in one burst against the `cx` context in
-    /// scope, yielding the handle to the block.
-    ///
-    /// The block lands in the buffer of the build right where the scope is
-    /// evaluated, so the burst may read what the iteration or branch around
-    /// it binds.
-    pub(super) fn finish_block(self) -> TokenStream {
-        debug_assert!(self.sync, "a joined scope finishes as a join");
-        let hoist = &self.hoist;
-        let burst = &self.burst;
-        quote! {{
-            #hoist
-            #topcoat_view::internal::Builder::block(cx, |__b| {
-                #burst
-            })
-        }}
+    /// Returns the statements of the body, ending in the expression the
+    /// body resolves to.
+    pub(super) fn finish(self) -> TokenStream {
+        let Self {
+            evaluate,
+            write,
+            children,
+            ..
+        } = self;
+        let write = write.into_iter().map(|write| match write {
+            Write::Formatter(block) => quote! {
+                #topcoat_view::Rendered::write(|__f| {
+                    #block
+                });
+            },
+            Write::Child { index, span } => quote_spanned! {span=>
+                __children.fmt(#index);
+            },
+        });
+        quote! {
+            #evaluate
+            let mut __children = #topcoat_view::internal::Children::new([#(#children),*]);
+            __children.ready().await?;
+            #(#write)*
+            __children.updates().await
+        }
     }
 }
 
-/// Builds a balanced binary tree over `items`, in order: `leaf` wraps each
-/// item and `pair` joins a left subtree to a right one. An empty slice is
-/// `()`.
-fn balanced<T>(
-    items: &[T],
-    leaf: &impl Fn(&T) -> TokenStream,
-    pair: &impl Fn(TokenStream, TokenStream) -> TokenStream,
-) -> TokenStream {
-    match items {
-        [] => quote! { () },
-        [item] => leaf(item),
-        items => {
-            let (left, right) = items.split_at(items.len() / 2);
-            pair(balanced(left, leaf, pair), balanced(right, leaf, pair))
-        }
-    }
+/// One step of the write part of a [`Body`].
+enum Write {
+    /// Statements on the formatter `__f`, run in one write block.
+    Formatter(TokenStream),
+    /// The first content of the child view with this index.
+    Child { index: usize, span: Span },
 }
 
 #[cfg(test)]
 mod tests {
-    use proc_macro2::{Literal, TokenTree};
-
     use super::*;
 
-    /// Collects the leaf literals of a tree in order and returns the
-    /// deepest group nesting seen.
-    fn walk(tokens: TokenStream, depth: usize, leaves: &mut Vec<usize>) -> usize {
-        let mut deepest = depth;
-        for token in tokens {
-            match token {
-                TokenTree::Group(group) => {
-                    deepest = deepest.max(walk(group.stream(), depth + 1, leaves));
-                }
-                TokenTree::Literal(literal) => leaves.push(literal.to_string().parse().unwrap()),
-                TokenTree::Ident(_) | TokenTree::Punct(_) => {}
-            }
-        }
-        deepest
+    /// Adds a child view bound to a fresh identifier.
+    fn add_child(body: &mut Body) {
+        let ident = body.fresh_ident();
+        body.evaluate(quote! { let #ident = view(); });
+        body.child(Span::call_site(), &ident);
     }
 
     #[test]
-    fn balanced_trees_keep_order_and_nest_logarithmically() {
-        for len in 1..=64_usize {
-            let items = (0..len).collect::<Vec<_>>();
-            let tree = balanced(
-                &items,
-                &|item| {
-                    let literal = Literal::usize_unsuffixed(*item);
-                    quote! { #literal }
-                },
-                &|left, right| quote! { (#left, #right) },
-            );
+    fn adjacent_writes_share_one_write_block() {
+        let mut body = Body::new();
+        body.write(quote! { __f.write_str_unescaped("a"); });
+        body.write(quote! { __f.write_str_unescaped("b"); });
+        let out = body.finish().to_string();
+        assert_eq!(out.matches("Rendered :: write").count(), 1, "{out}");
+    }
 
-            let mut leaves = Vec::new();
-            let depth = walk(tree, 0, &mut leaves);
-            assert_eq!(leaves, items, "a tree of {len} keeps its items in order");
-            let bound = len.next_power_of_two().trailing_zeros() as usize;
-            assert!(
-                depth <= bound,
-                "a tree of {len} nests {depth} deep, more than {bound}",
-            );
-        }
+    #[test]
+    fn a_child_is_written_between_the_writes_around_it() {
+        let mut body = Body::new();
+        body.write(quote! { __f.write_str_unescaped("a"); });
+        add_child(&mut body);
+        body.write(quote! { __f.write_str_unescaped("b"); });
+        let out = body.finish().to_string();
+
+        let before = out.find("\"a\"").expect(&out);
+        let child = out.find("__children . fmt (").expect(&out);
+        let after = out.find("\"b\"").expect(&out);
+        assert!(before < child && child < after, "{out}");
+        // The child writes for itself, so no write block is open around it.
+        assert_eq!(out.matches("Rendered :: write").count(), 2, "{out}");
+    }
+
+    #[test]
+    fn children_are_pinned_and_collected_in_position_order() {
+        let mut body = Body::new();
+        add_child(&mut body);
+        add_child(&mut body);
+        let out = body.finish().to_string();
+        assert!(
+            out.contains("Children :: new ([__expr0 , __expr1])"),
+            "{out}"
+        );
+        assert_eq!(out.matches("pin ! (").count(), 2, "{out}");
+    }
+
+    #[test]
+    fn the_body_waits_before_it_writes_and_ends_with_its_updates() {
+        let mut body = Body::new();
+        body.write(quote! { __f.write_str_unescaped("a"); });
+        let out = body.finish().to_string();
+        let ready = out.find("__children . ready () . await ?").expect(&out);
+        let write = out.find("Rendered :: write").expect(&out);
+        assert!(ready < write, "{out}");
+        assert!(out.ends_with("__children . updates () . await"), "{out}");
     }
 }

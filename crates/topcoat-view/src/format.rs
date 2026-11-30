@@ -98,6 +98,26 @@ impl<'a> Formatter<'a> {
         self.in_context(HtmlContext::AttributeValue, |f| value.fmt(cx, f));
     }
 
+    /// Writes a whole attribute from its literal opening and a value.
+    ///
+    /// The opening is the leading space, the name and `="` of the attribute,
+    /// written verbatim. Nothing is written if the value marks the attribute
+    /// as absent.
+    #[doc(hidden)]
+    #[inline]
+    pub fn attribute(
+        &mut self,
+        cx: &Cx,
+        opening: &'static str,
+        value: impl AttributeValueFragment,
+    ) {
+        if value.attribute_present() {
+            self.write_str_unescaped(opening);
+            self.attribute_value(cx, value);
+            self.write_str_unescaped("\"");
+        }
+    }
+
     /// Writes a value that covers whole attributes.
     ///
     /// The value switches between key and value position itself. Text it
@@ -301,6 +321,16 @@ mod tests {
 
         let node = written(HtmlContext::AttributeValue, |f| f.node(&cx, "<\""));
         assert_eq!(node, "&lt;\"");
+    }
+
+    #[test]
+    fn an_attribute_is_written_whole_or_not_at_all() {
+        let cx = Cx::new();
+        let present = written(HtmlContext::Text, |f| f.attribute(&cx, " title=\"", "a\"b"));
+        assert_eq!(present, " title=\"a&quot;b\"");
+
+        let absent = written(HtmlContext::Text, |f| f.attribute(&cx, " hidden=\"", false));
+        assert_eq!(absent, "");
     }
 
     #[test]

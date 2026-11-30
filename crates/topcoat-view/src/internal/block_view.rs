@@ -1,8 +1,8 @@
 use std::{
     cell::Cell,
-    future::poll_fn,
+    future::{Ready, poll_fn},
     mem,
-    pin::Pin,
+    pin::{Pin, pin},
     task::{Context, Poll, Waker},
 };
 
@@ -70,6 +70,35 @@ where
     }
 }
 
+impl BlockView<Ready<Result<()>>> {
+    /// Makes `view` the whole content of a body.
+    ///
+    /// The future resolves once the view is done changing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the view.
+    pub async fn drive(view: impl View) -> Result<()> {
+        let mut view = pin!(view);
+
+        let liveness = poll_fn(|cx| view.as_mut().poll_first(cx)).await?;
+        Answer::First(liveness).give().await;
+        view.as_mut().fmt_first();
+
+        if liveness == Liveness::Live {
+            loop {
+                Answer::pause().await;
+                let Some(region) = poll_fn(|cx| view.as_mut().poll_swap(cx)).await? else {
+                    break;
+                };
+                Answer::Swap(region).give().await;
+                view.as_mut().fmt_swap();
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<Fut> View for BlockView<Fut>
 where
     Fut: Future<Output = Result<()>> + Send,
@@ -118,5 +147,49 @@ where
             poll.is_pending(),
             "a view body finished while it wrote a replacement"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::internal::testing::{Fails, Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region};
+
+    #[test]
+    fn a_driven_view_is_the_whole_content_of_its_body() {
+        let mut view = pin!(BlockView::new(async {
+            BlockView::drive(Leaf::new("a").pending(1).live(region(1), 1)).await
+        }));
+        assert!(poll_first(view.as_mut()).is_pending());
+        assert!(matches!(
+            poll_first(view.as_mut()),
+            Poll::Ready(Ok(Liveness::Live))
+        ));
+        assert_eq!(fmt_first(view.as_mut()), "a");
+
+        let Poll::Ready(Ok(Some(reported))) = poll_swap(view.as_mut()) else {
+            panic!("expected a replacement from the driven view");
+        };
+        assert_eq!(reported, region(1));
+        assert_eq!(fmt_swap(view.as_mut()), "a!");
+        assert!(matches!(poll_swap(view.as_mut()), Poll::Ready(Ok(None))));
+    }
+
+    #[test]
+    fn a_driven_static_view_makes_its_body_static() {
+        let mut view = pin!(BlockView::new(async {
+            BlockView::drive(Leaf::new("a")).await
+        }));
+        assert!(matches!(
+            poll_first(view.as_mut()),
+            Poll::Ready(Ok(Liveness::Static))
+        ));
+        assert_eq!(fmt_first(view.as_mut()), "a");
+    }
+
+    #[test]
+    fn a_driven_view_that_fails_fails_its_body() {
+        let mut view = pin!(BlockView::new(async { BlockView::drive(Fails).await }));
+        assert!(matches!(poll_first(view.as_mut()), Poll::Ready(Err(_))));
     }
 }

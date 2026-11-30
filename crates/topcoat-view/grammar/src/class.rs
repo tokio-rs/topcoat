@@ -120,7 +120,7 @@ impl ClassSegment {
         as_lit_str(&self.value)
     }
 
-    /// Lowers this segment to an expression implementing `ClassViewParts`.
+    /// Lowers this segment to an expression implementing `ClassFragment`.
     fn entry_tokens(&self) -> TokenStream {
         let value = value_tokens(&self.value);
         let Some(condition) = &self.condition else {
@@ -187,17 +187,15 @@ fn value_tokens(expr: &lenient::Expr) -> TokenStream {
     }
 }
 
-/// Lowers a literal class list entry to a promoted string that is already
-/// escaped for the position it renders in.
+/// Lowers a literal class list entry to a string that is already escaped
+/// for the position it renders in.
 ///
 /// A class list always renders in an attribute value, so the escaping a
-/// literal needs is settled here and the entry renders verbatim. Promoting
-/// the escaped literal also keeps it out of the view's constants, so the
-/// entry costs one instruction and no allocation.
+/// literal needs is settled here and the entry renders verbatim.
 fn entry_tokens(value: &str, span: Span) -> TokenStream {
     let escaped = LitStr::new(&escape_attribute_value(value), span);
     quote! {
-        #topcoat_view::Unescaped::new_unchecked(#topcoat_view::PromotedStr(&#escaped))
+        #topcoat_view::Unescaped::new_unchecked(#escaped)
     }
 }
 
@@ -310,10 +308,10 @@ mod tests {
     }
 
     #[test]
-    fn merges_consecutive_literals_into_one_promoted_str() {
+    fn merges_consecutive_literals_into_one_string() {
         let out = lower(r#""btn", "btn-lg", "rounded""#);
         assert!(
-            out.contains(r#"PromotedStr (& "btn btn-lg rounded")"#),
+            out.contains(r#"new_unchecked ("btn btn-lg rounded")"#),
             "{out}"
         );
     }
@@ -321,14 +319,14 @@ mod tests {
     #[test]
     fn empty_literals_vanish_from_the_merge() {
         let out = lower(r#""btn", "", "active""#);
-        assert!(out.contains(r#"PromotedStr (& "btn active")"#), "{out}");
+        assert!(out.contains(r#"new_unchecked ("btn active")"#), "{out}");
     }
 
     #[test]
     fn dynamic_segments_interrupt_literal_merging() {
         let out = lower(r#""a", extra, "b""#);
-        assert!(out.contains(r#"PromotedStr (& "a")"#), "{out}");
-        assert!(out.contains(r#"PromotedStr (& "b")"#), "{out}");
+        assert!(out.contains(r#"new_unchecked ("a")"#), "{out}");
+        assert!(out.contains(r#"new_unchecked ("b")"#), "{out}");
         assert!(!out.contains(r#""a b""#), "{out}");
     }
 
@@ -336,7 +334,7 @@ mod tests {
     fn literals_are_escaped_for_the_attribute_value_position() {
         let out = lower(r#""a\"b", "c&d""#);
         assert!(
-            out.contains(r#"PromotedStr (& "a&quot;b c&amp;d")"#),
+            out.contains(r#"new_unchecked ("a&quot;b c&amp;d")"#),
             "{out}"
         );
     }
@@ -358,7 +356,7 @@ mod tests {
     #[test]
     fn conditional_literals_do_not_merge() {
         let out = lower(r#""a", "b" if cond"#);
-        assert!(out.contains(r#"PromotedStr (& "a")"#), "{out}");
+        assert!(out.contains(r#"new_unchecked ("a")"#), "{out}");
         assert!(!out.contains(r#""a b""#), "{out}");
     }
 
@@ -366,8 +364,8 @@ mod tests {
     fn literal_else_branches_lower_to_a_plain_conditional() {
         let out = lower(r#""on" if enabled else "off""#);
         assert!(!out.contains("ClassBranch"), "{out}");
-        assert!(out.contains(r#"PromotedStr (& "on")"#), "{out}");
-        assert!(out.contains(r#"PromotedStr (& "off")"#), "{out}");
+        assert!(out.contains(r#"new_unchecked ("on")"#), "{out}");
+        assert!(out.contains(r#"new_unchecked ("off")"#), "{out}");
     }
 
     #[test]
@@ -382,7 +380,7 @@ mod tests {
         let out = lower(r#""btn""#);
         assert!(
             out.contains(
-                r#"Class (:: topcoat_view :: Unescaped :: new_unchecked (:: topcoat_view :: PromotedStr (& "btn")))"#
+                r#"Class (:: topcoat_view :: Unescaped :: new_unchecked ("btn"))"#
             ),
             "{out}"
         );

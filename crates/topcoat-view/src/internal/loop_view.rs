@@ -30,8 +30,10 @@ impl<B> LoopView<B> {
     }
 
     /// Adds the body of the next iteration.
-    pub fn push(&mut self, body: B) {
-        self.bodies.push(Box::pin(body));
+    ///
+    /// The body arrives in its box, so the caller can build it there.
+    pub fn push(&mut self, body: Pin<Box<B>>) {
+        self.bodies.push(body);
         self.join.push();
     }
 }
@@ -83,7 +85,7 @@ mod tests {
     fn looped(bodies: impl IntoIterator<Item = Leaf>) -> LoopView<Leaf> {
         let mut view = LoopView::new();
         for body in bodies {
-            view.push(body);
+            view.push(Box::pin(body));
         }
         view
     }

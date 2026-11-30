@@ -84,9 +84,9 @@ mod tests {
     }
 
     #[test]
-    fn the_view_takes_part_in_the_enclosing_build() {
+    fn the_view_is_a_block_and_not_an_emission() {
         let tokens = parse("<div></div>").to_token_stream().to_string();
-        assert!(tokens.contains("MoveView :: drive ("), "{tokens}");
+        assert!(tokens.contains("BlockView :: new (async move"), "{tokens}");
         assert!(!tokens.contains("LiveView :: drive ("), "{tokens}");
     }
 
