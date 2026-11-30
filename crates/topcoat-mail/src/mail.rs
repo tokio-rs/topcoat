@@ -242,7 +242,7 @@ impl MailBuilder {
     ///
     /// Panics if the view is live.
     pub async fn html(mut self, cx: &Cx, view: impl View) -> topcoat_core::error::Result<Self> {
-        self.html = Some(view.single().await?.render(cx));
+        self.html = Some(view.single().await?.html);
         Ok(self)
     }
 

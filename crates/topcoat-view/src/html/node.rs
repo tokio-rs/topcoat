@@ -113,6 +113,13 @@ impl NodeFragment for Unescaped<&'static str> {
     }
 }
 
+impl NodeFragment for Unescaped<Cow<'static, str>> {
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(&self.0);
+    }
+}
+
 impl NodeFragment for &String {
     #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
