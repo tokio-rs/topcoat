@@ -95,7 +95,7 @@ where
             Shown::Fallback(liveness) => {
                 match this.child.poll_swap(cx) {
                     Poll::Pending => {}
-                    ready => {
+                    ready @ Poll::Ready(_) => {
                         *this.shown = Shown::Child;
                         return ready;
                     }

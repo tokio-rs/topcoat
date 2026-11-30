@@ -16,15 +16,7 @@ use crate::{
 /// children there. They render concurrently with the surrounding content.
 /// Children that are never rendered do not run.
 pub struct Child<'a> {
-    repr: Repr<'a>,
-}
-
-/// Where child content lives.
-enum Repr<'a> {
-    /// In a view the caller keeps.
-    Borrowed(Pin<&'a mut (dyn View + 'a)>),
-    /// In a view the child owns.
-    Boxed(BoxView<'a>),
+    view: BoxView<'a>,
 }
 
 impl<'a> Child<'a> {
@@ -32,24 +24,7 @@ impl<'a> Child<'a> {
     #[must_use]
     pub fn new(view: impl View + 'a) -> Self {
         Self {
-            repr: Repr::Boxed(Box::pin(view)),
-        }
-    }
-
-    /// Wraps a view the caller keeps as a component's child content.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn borrowed(view: Pin<&'a mut (dyn View + 'a)>) -> Self {
-        Self {
-            repr: Repr::Borrowed(view),
-        }
-    }
-
-    /// Returns the wrapped view.
-    fn view(self: Pin<&mut Self>) -> Pin<&mut (dyn View + 'a)> {
-        match &mut self.get_mut().repr {
-            Repr::Borrowed(view) => view.as_mut(),
-            Repr::Boxed(view) => view.as_mut(),
+            view: Box::pin(view),
         }
     }
 }
@@ -65,9 +40,7 @@ impl Default for Child<'_> {
 /// An already boxed view becomes child content without boxing again.
 impl<'a> From<BoxView<'a>> for Child<'a> {
     fn from(view: BoxView<'a>) -> Self {
-        Self {
-            repr: Repr::Boxed(view),
-        }
+        Self { view }
     }
 }
 
@@ -99,19 +72,19 @@ child_from_view! {
 
 /// Child content forwards to the view it wraps.
 impl View for Child<'_> {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
-        self.view().poll_first(cx)
+    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Liveness>> {
+        self.view.as_mut().poll_first(cx)
     }
 
-    fn fmt_first(self: Pin<&mut Self>) {
-        self.view().fmt_first();
+    fn fmt_first(mut self: Pin<&mut Self>) {
+        self.view.as_mut().fmt_first();
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
-        self.view().poll_swap(cx)
+    fn poll_swap(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+        self.view.as_mut().poll_swap(cx)
     }
 
-    fn fmt_swap(self: Pin<&mut Self>) {
-        self.view().fmt_swap();
+    fn fmt_swap(mut self: Pin<&mut Self>) {
+        self.view.as_mut().fmt_swap();
     }
 }

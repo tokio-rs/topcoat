@@ -153,7 +153,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::internal::testing::{Fails, Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region};
+    use crate::internal::testing::{
+        Fails, Leaf, fmt_first, fmt_swap, poll_first, poll_swap, region,
+    };
 
     #[test]
     fn a_driven_view_is_the_whole_content_of_its_body() {

@@ -130,10 +130,7 @@ mod tests {
 
     #[test]
     fn a_view_in_time_behaves_like_itself() {
-        let mut view = pin!(LateView::new(
-            region(1),
-            Leaf::new("a").live(region(2), 1)
-        ));
+        let mut view = pin!(LateView::new(region(1), Leaf::new("a").live(region(2), 1)));
         assert!(matches!(
             poll_first(view.as_mut()),
             Poll::Ready(Ok(Liveness::Live))
@@ -162,10 +159,7 @@ mod tests {
 
     #[test]
     fn a_late_live_view_passes_on_its_own_replacements() {
-        let mut view = pin!(LateView::new(
-            region(1),
-            Leaf::new("a").live(region(2), 1)
-        ));
+        let mut view = pin!(LateView::new(region(1), Leaf::new("a").live(region(2), 1)));
         let Poll::Ready(Ok(Some(reported))) = poll_swap(view.as_mut()) else {
             panic!("expected the first content as a replacement");
         };

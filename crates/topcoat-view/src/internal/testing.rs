@@ -78,7 +78,10 @@ impl View for Leaf {
         Rendered::write(|f| f.write_str(self.text));
     }
 
-    fn poll_swap(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+    ) -> Poll<Result<Option<RegionId>>> {
         match &mut self.replacements {
             Some(left) if *left > 0 => {
                 *left -= 1;

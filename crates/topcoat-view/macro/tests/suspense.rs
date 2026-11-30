@@ -7,7 +7,13 @@ use topcoat::{
     view::{SuspenseMode, View, component, emit, live, suspense, view},
 };
 
-use crate::root::{Root, first, next_swap, poll_first_once};
+// The test files are also built together as one crate, which then loads
+// this module once per file.
+#[allow(clippy::duplicate_mod)]
+#[path = "root/mod.rs"]
+mod root;
+
+use root::{Root, first, next_swap, poll_first_once};
 
 /// Renders the label the channel delivers, or fails with its error.
 #[component]
@@ -21,11 +27,7 @@ async fn slow(cx: &Cx, rx: oneshot::Receiver<Result<&'static str>>) -> Result<im
 async fn streams_fallback(cx: &Cx, mode: Option<SuspenseMode>) -> bool {
     let (_tx, rx) = oneshot::channel();
     let mut view = Root::new(view! {
-        suspense(
-            fallback: view! { <p>"loading"</p> },
-            mode: mode,
-            slow(rx: rx)
-        )
+        suspense(fallback: view! { <p>"loading"</p> }, mode: mode, slow(rx: rx))
     });
     match poll_first_once(&mut view).await {
         Poll::Ready(first) => {
@@ -65,10 +67,7 @@ async fn suspense_shows_the_fallback_until_the_child_is_ready() {
 async fn suspense_renders_a_ready_child_in_place() {
     let cx = &Cx::new();
     let mut view = Root::new(view! {
-        suspense(
-            fallback: view! { <p>"loading"</p> },
-            <p>"content"</p>
-        )
+        suspense(fallback: view! { <p>"loading"</p> }, <p>"content"</p>)
     });
 
     // The child is ready on the first poll, so no region is created and the
@@ -154,10 +153,7 @@ async fn suspense_propagates_a_child_error() {
     let cx = &Cx::new();
     let (tx, rx) = oneshot::channel();
     let mut view = Root::new(view! {
-        suspense(
-            fallback: view! { <p>"loading"</p> },
-            slow(rx: rx)
-        )
+        suspense(fallback: view! { <p>"loading"</p> }, slow(rx: rx))
     });
 
     assert!(first(&mut view).await.unwrap().live);

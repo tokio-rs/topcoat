@@ -84,11 +84,11 @@ use topcoat::{
     context::Cx,
     htmx::{HxRetarget, HxReswap, SwapOption},
     router::route,
-    view::{ViewExt, ViewHandle, view},
+    view::{Rendered, ViewExt, view},
 };
 
 #[route(POST)]
-async fn save(cx: &Cx) -> Result<(HxRetarget, HxReswap, ViewHandle)> {
+async fn save(cx: &Cx) -> Result<(HxRetarget, HxReswap, Rendered)> {
     let body = view! { <div>"Saved!"</div> }.single().await?;
     Ok((
         HxRetarget::from("#status"),

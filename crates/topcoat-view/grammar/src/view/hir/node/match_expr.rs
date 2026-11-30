@@ -103,11 +103,15 @@ mod tests {
     fn three_arms_nest_their_eithers() {
         let mut builder = ViewBuilder::new();
         builder.match_expr(&syn::parse_quote!(v), |arms| {
-            for (pat, text) in [("A", "a"), ("B", "b"), ("C", "c")] {
-                arms.arm(&syn::parse_str(pat).unwrap(), None, |body| {
-                    body.str_unescaped(text);
-                });
-            }
+            arms.arm(&syn::parse_quote!(A), None, |body| {
+                body.str_unescaped("a");
+            });
+            arms.arm(&syn::parse_quote!(B), None, |body| {
+                body.str_unescaped("b");
+            });
+            arms.arm(&syn::parse_quote!(C), None, |body| {
+                body.str_unescaped("c");
+            });
         });
         let out = rendered(builder);
         let either = quote! { #topcoat_view::internal::EitherView }.to_string();

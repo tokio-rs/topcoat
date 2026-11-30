@@ -175,10 +175,7 @@ async fn component_can_take_cx_param() {
     let cx = &cx;
     let result = view! { uses_cx() };
 
-    assert_eq!(
-        result.single().await.unwrap().html,
-        "<p>cx component</p>"
-    );
+    assert_eq!(result.single().await.unwrap().html, "<p>cx component</p>");
 }
 
 #[component]

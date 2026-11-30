@@ -100,10 +100,7 @@ async fn drive(view: impl View) -> (String, Vec<(String, String)>) {
     let html = Rendered::capture(|| view.as_mut().fmt_first()).html;
     let mut swaps = Vec::new();
     if liveness == Liveness::Live {
-        while let Some(region) = poll_fn(|task| view.as_mut().poll_swap(task))
-            .await
-            .unwrap()
-        {
+        while let Some(region) = poll_fn(|task| view.as_mut().poll_swap(task)).await.unwrap() {
             let replacement = Rendered::capture(|| view.as_mut().fmt_swap()).html;
             swaps.push((region.to_string(), replacement));
         }
@@ -277,11 +274,7 @@ async fn a_live_shard_endpoint_sends_frames_to_a_request_accepting_them() {
 #[tokio::test]
 async fn a_shard_without_arguments_accepts_the_browser_request() {
     let cx = &Cx::new();
-    let inline = view! { without_arguments() }
-        .single()
-        .await
-        .unwrap()
-        .html;
+    let inline = view! { without_arguments() }.single().await.unwrap().html;
     let (_, identity) = scope_marker(&inline);
     let id = last_signal_id(&inline);
     let signals = format!(

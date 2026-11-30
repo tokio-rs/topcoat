@@ -6058,13 +6058,11 @@ dependencies = [
 name = "topcoat-view"
 version = "0.12.1"
 dependencies = [
- "futures-core",
  "futures-util",
  "http",
  "memchr",
  "pin-project-lite",
  "siphasher",
- "smallvec",
  "topcoat",
  "topcoat-core",
 ]

@@ -217,10 +217,7 @@ async fn taken_branches_carry_their_pattern_bindings_to_the_join() {
             }
         };
 
-        assert_eq!(
-            result.single().await.unwrap().html,
-            "<i>one</i><i>two</i>"
-        );
+        assert_eq!(result.single().await.unwrap().html, "<i>one</i><i>two</i>");
     })
     .await;
 }

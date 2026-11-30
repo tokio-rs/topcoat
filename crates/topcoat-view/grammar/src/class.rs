@@ -379,9 +379,7 @@ mod tests {
     fn single_entry_skips_the_tuple() {
         let out = lower(r#""btn""#);
         assert!(
-            out.contains(
-                r#"Class (:: topcoat_view :: Unescaped :: new_unchecked ("btn"))"#
-            ),
+            out.contains(r#"Class (:: topcoat_view :: Unescaped :: new_unchecked ("btn"))"#),
             "{out}"
         );
     }

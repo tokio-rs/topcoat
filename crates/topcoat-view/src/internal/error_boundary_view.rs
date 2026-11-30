@@ -122,10 +122,7 @@ where
         }
     }
 
-    fn poll_swap(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Result<Option<RegionId>>> {
+    fn poll_swap(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<RegionId>>> {
         loop {
             let error = match self.as_mut().project() {
                 ErrorBoundaryViewProj::Child { child, .. } => match ready!(child.poll_swap(cx)) {

@@ -7,7 +7,13 @@ use topcoat::{
     view::{View, ViewExt, component, emit, error_boundary, live, view},
 };
 
-use crate::root::{Root, first, next_swap};
+// The test files are also built together as one crate, which then loads
+// this module once per file.
+#[allow(clippy::duplicate_mod)]
+#[path = "root/mod.rs"]
+mod root;
+
+use root::{Root, first, next_swap};
 
 #[component]
 async fn load(cx: &Cx, fail: bool) -> Result<impl View> {
@@ -102,9 +108,9 @@ async fn error_boundary_finishes_after_a_single_emission_fallback() {
     let (tx, rx) = oneshot::channel::<()>();
     let mut view = Root::new(view! {
         error_boundary(
-            fallback: |error| Ok(live! {
-                emit! { <p class="error">(error.to_string())</p> }
-            }),
+            fallback: |error| Ok(
+                    live! { emit! { <p class="error">(error.to_string())</p> } },
+                ),
             (live! {
                 emit! { <p>"partial"</p> }?;
                 rx.await.ok();
@@ -129,10 +135,12 @@ async fn error_boundary_streams_a_multi_emission_fallback_after_a_late_error() {
     let (tx, rx) = oneshot::channel::<()>();
     let mut view = Root::new(view! {
         error_boundary(
-            fallback: |error| Ok(live! {
-                emit! { <p class="error">(error.to_string())</p> }?;
-                emit! { <p>"recovered"</p> }
-            }),
+            fallback: |error| Ok(
+                    live! {
+                        emit! { <p class="error">(error.to_string())</p> }?;
+                        emit! { <p>"recovered"</p> }
+                    },
+                ),
             (live! {
                 emit! { <p>"partial"</p> }?;
                 rx.await.ok();

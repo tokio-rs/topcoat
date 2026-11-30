@@ -64,19 +64,20 @@ impl Emit for Component {
             let value = &arg.value;
             quote! { .#ident(#value) }
         });
-        // The content between the tags is a view of its own. It stays in
-        // the component's body, and the component gets a borrow of it.
-        let (content, child) = self
-            .children
-            .as_ref()
-            .map(|scope| {
-                let content = scope.emit_borrowed();
-                (
-                    quote! { let __content = ::core::pin::pin!(#content); },
-                    quote! { .child(#topcoat_view::Child::borrowed(__content)) },
-                )
-            })
-            .unzip::<_, _, Option<_>, Option<_>>();
+        // The content between the tags is a view of its own, passed to the
+        // component in a box. The box is allocated before the view is built,
+        // so the view is written into it directly. `Box::pin` builds the
+        // view first and then copies all of it.
+        let child = self.children.as_ref().map(|scope| {
+            let content = scope.emit_borrowed();
+            quote! {
+                .child(#topcoat_view::Child::from(
+                    ::std::boxed::Box::into_pin(
+                        ::std::boxed::Box::write(::std::boxed::Box::new_uninit(), #content),
+                    ) as #topcoat_view::BoxView<'_>,
+                ))
+            }
+        });
 
         // The arguments are evaluated with the expressions around them. The
         // component itself runs in a body of its own, which owns the
@@ -93,7 +94,6 @@ impl Emit for Component {
                     #topcoat_view::internal::BlockView::new(async {
                         let (cx, __props) = __captured.take();
                         let cx = &cx;
-                        #content
                         let __props = __props #child.build();
                         let __view = Component::render(#path::default(), cx, __props).await?;
                         #topcoat_view::internal::BlockView::drive(__view).await
@@ -130,26 +130,27 @@ mod tests {
             ),
             "{out}"
         );
-        assert!(out.contains("Component :: render (solo :: default ()"), "{out}");
+        assert!(
+            out.contains("Component :: render (solo :: default ()"),
+            "{out}"
+        );
         assert!(out.contains("BlockView :: drive (__view) . await"), "{out}");
         assert!(out.contains("Children :: new ([__expr0])"), "{out}");
-        assert!(!out.contains("Child :: borrowed"), "{out}");
+        assert!(!out.contains("Child :: from"), "{out}");
     }
 
     #[test]
-    fn content_between_the_tags_is_passed_as_a_borrowed_child() {
+    fn content_between_the_tags_is_written_into_its_box_and_passed_as_a_child() {
         let mut builder = ViewBuilder::new();
         add_component(&mut builder, "wrapper", &syn::parse_quote!(inner()));
         let out = rendered(builder);
         assert!(
-            out.contains("let __content = :: core :: pin :: pin ! ("),
+            out.contains(
+                ". child (:: topcoat_view :: Child :: from (:: std :: boxed :: Box :: into_pin \
+                 (:: std :: boxed :: Box :: write (:: std :: boxed :: Box :: new_uninit () ,"
+            ),
             "{out}"
         );
-        assert!(
-            out.contains(". child (:: topcoat_view :: Child :: borrowed (__content))"),
-            "{out}"
-        );
-        assert!(!out.contains("Child :: new"), "{out}");
     }
 
     #[test]

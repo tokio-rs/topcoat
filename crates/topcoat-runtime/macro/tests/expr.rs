@@ -37,11 +37,7 @@ async fn nested_expressions(cx: &Cx) -> Result<impl View> {
 #[tokio::test]
 async fn nested_expressions_preserve_static_and_dynamic_bindings() {
     let cx = &Cx::new();
-    let html = view! { nested_expressions() }
-        .single()
-        .await
-        .unwrap()
-        .html;
+    let html = view! { nested_expressions() }.single().await.unwrap().html;
     assert!(html.contains("aria-selected=\"true\""), "{html}");
     assert!(html.contains("tabindex=\"0\""), "{html}");
     assert!(html.contains("data-topcoat-bind:aria-selected"), "{html}");
@@ -123,11 +119,7 @@ async fn counter_buttons(cx: &Cx) -> Result<impl View> {
 #[tokio::test]
 async fn increment_and_decrement_reach_the_generated_javascript() {
     let cx = &Cx::new();
-    let html = view! { counter_buttons() }
-        .single()
-        .await
-        .unwrap()
-        .html;
+    let html = view! { counter_buttons() }.single().await.unwrap().html;
 
     assert!(html.contains(".increment()"), "{html}");
     assert!(html.contains(".decrement()"), "{html}");
@@ -142,11 +134,7 @@ async fn push_str_button(cx: &Cx) -> Result<impl View> {
 #[tokio::test]
 async fn push_str_reaches_the_generated_javascript_with_its_argument() {
     let cx = &Cx::new();
-    let html = view! { push_str_button() }
-        .single()
-        .await
-        .unwrap()
-        .html;
+    let html = view! { push_str_button() }.single().await.unwrap().html;
 
     assert!(html.contains(".push_str("), "{html}");
 }
@@ -165,11 +153,7 @@ async fn counter_display(cx: &Cx) -> Result<impl View> {
 #[tokio::test]
 async fn a_signal_is_declared_once_ahead_of_every_capture() {
     let cx = &Cx::new();
-    let html = view! { counter_display() }
-        .single()
-        .await
-        .unwrap()
-        .html;
+    let html = view! { counter_display() }.single().await.unwrap().html;
 
     let declaration = html.find("<!--::topcoat::signal(").expect(&html);
     let first_capture = html.find("cx.hydrate(").expect(&html);
@@ -250,11 +234,7 @@ async fn push_str_input(cx: &Cx) -> Result<impl View> {
 #[tokio::test]
 async fn push_str_accepts_the_owned_string_from_an_event() {
     let cx = &Cx::new();
-    let html = view! { push_str_input() }
-        .single()
-        .await
-        .unwrap()
-        .html;
+    let html = view! { push_str_input() }.single().await.unwrap().html;
 
     assert!(html.contains(".push_str("), "{html}");
 }
@@ -340,11 +320,7 @@ async fn interactive_panel(cx: &Cx) -> Result<impl View> {
 #[tokio::test]
 async fn expression_conversion_preserves_runtime_prop_bindings() {
     let cx = &Cx::new();
-    let html = view! { interactive_panel() }
-        .single()
-        .await
-        .unwrap()
-        .html;
+    let html = view! { interactive_panel() }.single().await.unwrap().html;
 
     assert!(html.contains("data-topcoat-bind:open="), "{html}");
     assert!(html.contains(".get()"), "{html}");

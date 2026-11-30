@@ -86,7 +86,6 @@ impl<'a> Translation<'a> {
         }
         text
     }
-
 }
 
 /// Displays a translation as escaped text in a view.

@@ -6,7 +6,13 @@ use topcoat::{
     view::{View, ViewExt, component, emit, live, view},
 };
 
-use crate::root::{Root, first, next_swap};
+// The test files are also built together as one crate, which then loads
+// this module once per file.
+#[allow(clippy::duplicate_mod)]
+#[path = "root/mod.rs"]
+mod root;
+
+use root::{Root, first, next_swap};
 
 #[component]
 async fn load(cx: &Cx, fail: bool) -> Result<impl View> {
@@ -79,7 +85,6 @@ async fn an_owned_context_moves_into_the_view() {
         let live = live! { emit! { load(fail: false) } };
         (plain, live)
     };
-    let cx = &Cx::new();
 
     assert_eq!(plain.single().await.unwrap().html, "<p>loaded</p>");
     assert_eq!(live.single().await.unwrap().html, "<p>loaded</p>");
@@ -260,10 +265,22 @@ async fn first_loop_iteration_delivers_its_swap() {
         <ul>
             #[key(label)]
             for label in ["only"] {
-                <li>(live! {
-                    emit! { <i>(label) "1"</i> }?;
-                    emit! { <i>(label) "2"</i> }
-                })</li>
+                <li>
+                    (live! {
+                        emit! {
+                            <i>
+                                (label)
+                                "1"
+                            </i>
+                        }?;
+                        emit! {
+                            <i>
+                                (label)
+                                "2"
+                            </i>
+                        }
+                    })
+                </li>
             }
         </ul>
     });
@@ -281,11 +298,28 @@ async fn live_loop_iterations_take_turns_swapping() {
         <ul>
             #[key(label)]
             for label in ["a", "b"] {
-                <li>(live! {
-                    emit! { <i>(label) "1"</i> }?;
-                    emit! { <i>(label) "2"</i> }?;
-                    emit! { <i>(label) "3"</i> }
-                })</li>
+                <li>
+                    (live! {
+                        emit! {
+                            <i>
+                                (label)
+                                "1"
+                            </i>
+                        }?;
+                        emit! {
+                            <i>
+                                (label)
+                                "2"
+                            </i>
+                        }?;
+                        emit! {
+                            <i>
+                                (label)
+                                "3"
+                            </i>
+                        }
+                    })
+                </li>
             }
         </ul>
     });
@@ -322,8 +356,12 @@ async fn joined_emissions_all_reach_the_region() {
         <main>
             (live! {
                 let (a, b) = tokio::join!(
-                    async { emit! { <p>"a"</p> } },
-                    async { emit! { <p>"b"</p> } },
+                    async {
+                        emit! { <p>"a"</p> }
+                    },
+                    async {
+                        emit! { <p>"b"</p> }
+                    },
                 );
                 a?;
                 b
@@ -363,7 +401,9 @@ async fn joined_emissions_deliver_the_swaps_of_a_nested_region() {
                             })
                         }
                     },
-                    async { emit! { <p>"b"</p> } },
+                    async {
+                        emit! { <p>"b"</p> }
+                    },
                 );
                 a?;
                 b

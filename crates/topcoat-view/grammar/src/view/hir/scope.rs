@@ -113,7 +113,9 @@ mod tests {
             .to_string();
         assert!(out.contains("Capture ((status ,))"), "{out}");
         // The body takes the bindings back before anything else runs.
-        let rebind = out.find("let (status ,) = __captured . take ()").expect(&out);
+        let rebind = out
+            .find("let (status ,) = __captured . take ()")
+            .expect(&out);
         let prelude = out.find("let cx = & inner ;").expect(&out);
         let ready = out.find("__children . ready ()").expect(&out);
         assert!(rebind < prelude && prelude < ready, "{out}");

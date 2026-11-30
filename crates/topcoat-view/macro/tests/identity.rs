@@ -6,7 +6,13 @@ use topcoat::{
     view::{Child, View, ViewExt, component, emit, live, view},
 };
 
-use crate::root::{Root, first, next_swap};
+// The test files are also built together as one crate, which then loads
+// this module once per file.
+#[allow(clippy::duplicate_mod)]
+#[path = "root/mod.rs"]
+mod root;
+
+use root::{Root, first, next_swap};
 
 fn empty_cx() -> Cx {
     Cx::new()
@@ -54,13 +60,7 @@ fn ids(rendered: &str) -> HashMap<String, String> {
 async fn identities_are_stable_across_renders() {
     let cx = empty_cx();
     let cx = &cx;
-    let render = || async {
-        view! { probe(label: "a") }
-            .single()
-            .await
-            .unwrap()
-            .html
-    };
+    let render = || async { view! { probe(label: "a") }.single().await.unwrap().html };
     assert_eq!(render().await, render().await);
 }
 
