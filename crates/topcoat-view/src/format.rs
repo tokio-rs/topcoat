@@ -293,6 +293,8 @@ impl Write for Formatter<'_> {
 
 #[cfg(test)]
 mod tests {
+    use topcoat_core::identity::{Identity, SiteKey};
+
     use super::*;
 
     /// Returns the HTML `f` writes in the position `context`.
@@ -313,7 +315,8 @@ mod tests {
 
     #[test]
     fn the_region_markers_take_the_declared_length() {
-        let region = crate::internal::testing::region(0);
+        let site = SiteKey::new(file!(), line!(), column!(), 0);
+        let region = RegionId::new(Identity::ROOT, site);
         let markers = written(HtmlContext::Text, |f| {
             f.write_region_start(region);
             f.write_region_end(region);
