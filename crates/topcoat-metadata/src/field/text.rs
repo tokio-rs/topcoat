@@ -4,7 +4,7 @@ use topcoat_core::context::Cx;
 #[cfg(feature = "l10n")]
 use topcoat_l10n::Translation;
 #[cfg(feature = "view")]
-use topcoat_view::{AttributeValueFragment, Formatter, NodeFragment};
+use topcoat_view::{AttributeValueFragment, Formatter, HtmlContext, NodeFragment};
 
 /// A text value used in page metadata, such as a title or description.
 ///
@@ -73,6 +73,14 @@ impl From<Translation<'static>> for Text {
 /// Renders escaped text using the view's context to resolve translations.
 #[cfg(feature = "view")]
 impl NodeFragment for &Text {
+    fn size_hint(&self) -> usize {
+        match self {
+            Text::Str(text) => HtmlContext::Text.size_hint(text),
+            #[cfg(feature = "l10n")]
+            Text::Translation(translation) => NodeFragment::size_hint(translation),
+        }
+    }
+
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         self.write(cx, f);
     }
@@ -84,6 +92,14 @@ impl NodeFragment for &Text {
 impl AttributeValueFragment for &Text {
     fn attribute_present(&self) -> bool {
         true
+    }
+
+    fn size_hint(&self) -> usize {
+        match self {
+            Text::Str(text) => HtmlContext::AttributeValue.size_hint(text),
+            #[cfg(feature = "l10n")]
+            Text::Translation(translation) => AttributeValueFragment::size_hint(translation),
+        }
     }
 
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {

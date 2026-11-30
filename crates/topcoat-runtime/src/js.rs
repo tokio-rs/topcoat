@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use serde::Serialize;
 use topcoat_core::context::Cx;
-use topcoat_view::{AttributeValueFragment, Formatter};
+use topcoat_view::{AttributeValueFragment, Formatter, HtmlContext};
 
 /// JavaScript source and captured values for a runtime expression.
 ///
@@ -83,6 +83,19 @@ impl AttributeValueFragment for Js {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
+    }
+
+    fn size_hint(&self) -> usize {
+        self.parts
+            .iter()
+            .map(|part| match part {
+                JsPart::Source(js) => HtmlContext::AttributeValue.size_hint(js),
+                JsPart::Raw(js) => js.len(),
+                // JSON is dense in quotes, and each one is escaped to six
+                // bytes.
+                JsPart::Surrogate(json) => "cx.hydrate()".len() + 2 * json.len(),
+            })
+            .sum()
     }
 
     #[inline]

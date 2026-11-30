@@ -117,6 +117,16 @@ impl topcoat_view::AttributeValueFragment for FontSourceUrl {
         true
     }
 
+    fn size_hint(&self) -> usize {
+        use topcoat_view::AttributeValueFragment;
+
+        match self {
+            Self::Str(inner) => AttributeValueFragment::size_hint(inner),
+            #[cfg(feature = "asset")]
+            Self::Asset(inner) => AttributeValueFragment::size_hint(inner),
+        }
+    }
+
     fn fmt(self, cx: &topcoat_core::context::Cx, f: &mut topcoat_view::Formatter<'_>) {
         use topcoat_view::AttributeValueFragment;
 

@@ -27,6 +27,16 @@ impl<K, F> AttributeFragment for EventHandler<K, F>
 where
     K: AttributeKeyFragment,
 {
+    fn size_hint(&self) -> usize {
+        /// The space before the key, `="` and the closing quote.
+        const AROUND: usize = 4;
+
+        "data-topcoat-on:".len()
+            + self.key.size_hint()
+            + topcoat_view::AttributeValueFragment::size_hint(&self.value.js)
+            + AROUND
+    }
+
     #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         Attribute::new(

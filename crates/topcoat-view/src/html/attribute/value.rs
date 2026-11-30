@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use topcoat_core::context::Cx;
 
-use crate::{ClassFragment, Formatter, Rendered, Unescaped};
+use crate::{ClassFragment, Formatter, HtmlContext, Rendered, Unescaped};
 
 /// A value that can be written as an attribute value.
 ///
@@ -34,10 +34,22 @@ pub trait AttributeValueFragment {
     /// [boolean HTML attributes]: https://developer.mozilla.org/en-US/docs/Glossary/Boolean/HTML
     fn attribute_present(&self) -> bool;
 
+    /// Returns roughly how many bytes this value takes when written.
+    ///
+    /// The room for the content is reserved from this number before the
+    /// value is written, so it is better too high than too low. The default
+    /// suits a short value.
+    #[inline]
+    fn size_hint(&self) -> usize {
+        32
+    }
+
     /// Writes this attribute value.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
+/// Implements [`AttributeValueFragment`] for a primitive and for a reference
+/// to it.
 macro_rules! impl_primitive {
     ($ty:ty, $method:ident) => {
         impl AttributeValueFragment for $ty {
@@ -46,19 +58,27 @@ macro_rules! impl_primitive {
                 true
             }
 
+            // A primitive is written the same way in every position.
+            #[inline]
+            fn size_hint(&self) -> usize {
+                <$ty as crate::NodeFragment>::size_hint(self)
+            }
+
             #[inline]
             fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
                 f.$method(self);
             }
         }
-    };
-    ($ty:ty, $method:ident, ref) => {
-        impl_primitive!($ty, $method);
 
         impl AttributeValueFragment for &$ty {
             #[inline]
             fn attribute_present(&self) -> bool {
                 (*self).attribute_present()
+            }
+
+            #[inline]
+            fn size_hint(&self) -> usize {
+                <$ty as crate::NodeFragment>::size_hint(self)
             }
 
             #[inline]
@@ -69,26 +89,31 @@ macro_rules! impl_primitive {
     };
 }
 
-impl_primitive!(char, write_char, ref);
-impl_primitive!(i8, write_i8, ref);
-impl_primitive!(i16, write_i16, ref);
-impl_primitive!(i32, write_i32, ref);
-impl_primitive!(i64, write_i64, ref);
-impl_primitive!(i128, write_i128, ref);
-impl_primitive!(isize, write_isize, ref);
-impl_primitive!(u8, write_u8, ref);
-impl_primitive!(u16, write_u16, ref);
-impl_primitive!(u32, write_u32, ref);
-impl_primitive!(u64, write_u64, ref);
-impl_primitive!(u128, write_u128, ref);
-impl_primitive!(usize, write_usize, ref);
-impl_primitive!(f32, write_f32, ref);
-impl_primitive!(f64, write_f64, ref);
+impl_primitive!(char, write_char);
+impl_primitive!(i8, write_i8);
+impl_primitive!(i16, write_i16);
+impl_primitive!(i32, write_i32);
+impl_primitive!(i64, write_i64);
+impl_primitive!(i128, write_i128);
+impl_primitive!(isize, write_isize);
+impl_primitive!(u8, write_u8);
+impl_primitive!(u16, write_u16);
+impl_primitive!(u32, write_u32);
+impl_primitive!(u64, write_u64);
+impl_primitive!(u128, write_u128);
+impl_primitive!(usize, write_usize);
+impl_primitive!(f32, write_f32);
+impl_primitive!(f64, write_f64);
 
 impl AttributeValueFragment for String {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
     }
 
     #[inline]
@@ -104,6 +129,11 @@ impl AttributeValueFragment for Cow<'static, str> {
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
+    }
+
+    #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str(&self);
     }
@@ -113,6 +143,11 @@ impl AttributeValueFragment for &str {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
     }
 
     #[inline]
@@ -128,6 +163,11 @@ impl AttributeValueFragment for Unescaped<String> {
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str_unescaped(&self.0);
     }
@@ -137,6 +177,11 @@ impl AttributeValueFragment for Unescaped<&'static str> {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
     }
 
     #[inline]
@@ -152,6 +197,11 @@ impl AttributeValueFragment for &String {
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
+    }
+
+    #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         AttributeValueFragment::fmt(self.as_str(), cx, f);
     }
@@ -161,6 +211,11 @@ impl AttributeValueFragment for bool {
     #[inline]
     fn attribute_present(&self) -> bool {
         *self
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        0
     }
 
     #[inline]
@@ -174,6 +229,11 @@ impl AttributeValueFragment for &bool {
     #[inline]
     fn attribute_present(&self) -> bool {
         (*self).attribute_present()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        0
     }
 
     #[inline]
@@ -192,6 +252,11 @@ where
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        (**self).size_hint()
+    }
+
+    #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         (*self).fmt(cx, f);
     }
@@ -205,6 +270,11 @@ where
     fn attribute_present(&self) -> bool {
         self.as_ref()
             .is_some_and(AttributeValueFragment::attribute_present)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.as_ref().map_or(0, T::size_hint)
     }
 
     #[inline]
@@ -226,6 +296,13 @@ macro_rules! impl_tuple {
             fn attribute_present(&self) -> bool {
                 let ($($ty,)+) = self;
                 $($ty.attribute_present())||+
+            }
+
+            #[inline]
+            #[allow(non_snake_case)]
+            fn size_hint(&self) -> usize {
+                let ($($ty,)+) = self;
+                0 $(+ $ty.size_hint())+
             }
 
             #[inline]
@@ -289,12 +366,23 @@ impl AttributeValue {
     pub fn is_present(&self) -> bool {
         self.0.is_some()
     }
+
+    /// Returns how many bytes the value takes when written.
+    #[inline]
+    fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, String::len)
+    }
 }
 
 impl AttributeValueFragment for AttributeValue {
     #[inline]
     fn attribute_present(&self) -> bool {
         self.is_present()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
     }
 
     #[inline]
@@ -307,6 +395,11 @@ impl AttributeValueFragment for &AttributeValue {
     #[inline]
     fn attribute_present(&self) -> bool {
         self.is_present()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
     }
 
     #[inline]
@@ -326,6 +419,11 @@ impl ClassFragment for AttributeValue {
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         AttributeValueFragment::fmt(&self, cx, f);
     }
@@ -335,6 +433,11 @@ impl ClassFragment for &AttributeValue {
     #[inline]
     fn is_present(&self) -> bool {
         AttributeValue::is_present(self)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
     }
 
     #[inline]

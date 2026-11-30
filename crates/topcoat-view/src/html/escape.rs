@@ -60,6 +60,20 @@ impl HtmlContext {
         }
     }
 
+    /// Returns roughly how many bytes `s` takes once it is written in this
+    /// context.
+    ///
+    /// Escaping can make a string longer, so the contexts that escape leave
+    /// some room for it.
+    #[inline]
+    #[must_use]
+    pub const fn size_hint(self, s: &str) -> usize {
+        match self {
+            Self::Unescaped | Self::AttributeKey | Self::ElementName => s.len(),
+            Self::Text | Self::AttributeValue | Self::Comment => s.len() + s.len() / 8,
+        }
+    }
+
     /// Returns `true` if byte `b` can terminate or corrupt an identifier and
     /// is therefore rejected in the ident contexts.
     ///
@@ -204,6 +218,29 @@ mod tests {
         let mut buf = String::new();
         context.escape(s, &mut buf);
         buf
+    }
+
+    #[test]
+    fn the_size_hint_is_exact_where_nothing_is_escaped() {
+        for context in [
+            HtmlContext::Unescaped,
+            HtmlContext::AttributeKey,
+            HtmlContext::ElementName,
+        ] {
+            assert_eq!(context.size_hint("data-state"), "data-state".len());
+        }
+    }
+
+    #[test]
+    fn the_size_hint_leaves_room_where_text_is_escaped() {
+        let text = "Tom & Jerry, a story of cat and mouse";
+        for context in [
+            HtmlContext::Text,
+            HtmlContext::AttributeValue,
+            HtmlContext::Comment,
+        ] {
+            assert!(context.size_hint(text) >= write(context, text).len());
+        }
     }
 
     #[test]

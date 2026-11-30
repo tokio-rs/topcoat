@@ -18,11 +18,26 @@ use crate::{Formatter, Unescaped};
 /// # }
 /// ```
 pub trait ElementNameFragment {
+    /// Returns roughly how many bytes this name takes when written.
+    ///
+    /// The room for the content is reserved from this number before the
+    /// name is written, so it is better too high than too low. The default
+    /// suits a short name.
+    #[inline]
+    fn size_hint(&self) -> usize {
+        32
+    }
+
     /// Writes this element name.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
 impl ElementNameFragment for String {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
     #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str(&self);
@@ -31,12 +46,22 @@ impl ElementNameFragment for String {
 
 impl ElementNameFragment for &str {
     #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str(self);
     }
 }
 
 impl ElementNameFragment for Unescaped<String> {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
     #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str_unescaped(&self.0);
@@ -45,12 +70,22 @@ impl ElementNameFragment for Unescaped<String> {
 
 impl ElementNameFragment for Unescaped<&'static str> {
     #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str_unescaped(self.0);
     }
 }
 
 impl ElementNameFragment for &String {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
     #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         self.as_str().fmt(cx, f);
@@ -61,6 +96,11 @@ impl<'b, T: ?Sized> ElementNameFragment for &&'b T
 where
     &'b T: ElementNameFragment,
 {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        (**self).size_hint()
+    }
+
     #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         (*self).fmt(cx, f);
@@ -73,6 +113,13 @@ macro_rules! impl_tuple {
         where
             $($ty: ElementNameFragment,)+
         {
+            #[inline]
+            #[allow(non_snake_case)]
+            fn size_hint(&self) -> usize {
+                let ($($ty,)+) = self;
+                0 $(+ $ty.size_hint())+
+            }
+
             #[inline]
             #[allow(non_snake_case)]
             fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {

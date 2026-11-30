@@ -3,7 +3,7 @@ use quote::{format_ident, quote};
 use syn::Ident;
 use topcoat_core_grammar::common::paths::topcoat_view;
 
-use crate::view::hir::emit::{Body, Emit};
+use crate::view::hir::emit::{Body, Emit, SizeHint};
 
 /// A dynamic expression, evaluated once and written at its position.
 pub(crate) struct ExprNode {
@@ -27,34 +27,32 @@ impl Emit for ExprNode {
                     let (#fragment, #ident) =
                         #topcoat_view::internal::NodeClassify::classify(#tokens);
                 });
-                body.write(Self::SIZE_HINT, quote! { __f.node(cx, #fragment); });
+                body.write(
+                    SizeHint::Expr(self.kind.size_hint(&fragment)),
+                    quote! { __f.node(cx, #fragment); },
+                );
                 body.child(Span::call_site(), &ident, &quote! { #ident });
             }
             ExprKind::Attribute { opening } => {
                 body.evaluate(quote! { let #ident = #tokens; });
                 // The closing quote follows the value.
+                let around = opening.len() + 1;
+                let value = self.kind.size_hint(&ident);
                 body.write(
-                    opening.len() + Self::SIZE_HINT + 1,
+                    SizeHint::Expr(quote! { #around + #value }),
                     quote! { __f.attribute(cx, #opening, #ident); },
                 );
             }
             kind => {
                 let method = kind.formatter_method();
                 body.evaluate(quote! { let #ident = #tokens; });
-                body.write(Self::SIZE_HINT, quote! { __f.#method(cx, #ident); });
+                body.write(
+                    SizeHint::Expr(kind.size_hint(&ident)),
+                    quote! { __f.#method(cx, #ident); },
+                );
             }
         }
     }
-}
-
-impl ExprNode {
-    /// Roughly how many bytes the value of an expression takes when it is
-    /// written.
-    ///
-    /// The real size is only known once the value is written. This number
-    /// is generous for short values like names and numbers, because asking
-    /// for too little room costs more than asking for too much.
-    const SIZE_HINT: usize = 32;
 }
 
 /// The position an [`ExprNode`] is written in.
@@ -92,6 +90,23 @@ impl ExprKind {
             Self::Attributes => "attributes",
         };
         Ident::new(name, Span::call_site())
+    }
+
+    /// Returns the expression that asks the value bound to `value` how many
+    /// bytes it takes when written in this position.
+    ///
+    /// The call names the fragment trait of the position, because one type
+    /// can implement several of them.
+    fn size_hint(&self, value: &Ident) -> TokenStream {
+        let fragment = match self {
+            Self::Node => "NodeFragment",
+            Self::ElementName => "ElementNameFragment",
+            Self::Attribute { .. } | Self::AttributeValue => "AttributeValueFragment",
+            Self::AttributeKey => "AttributeKeyFragment",
+            Self::Attributes => "AttributeFragment",
+        };
+        let fragment = Ident::new(fragment, Span::call_site());
+        quote! { #topcoat_view::#fragment::size_hint(&#value) }
     }
 }
 
@@ -147,5 +162,37 @@ mod tests {
             assert!(out.contains(&expected), "expected `{expected}` in {out}");
             assert!(out.contains("Children :: new ([])"), "{out}");
         }
+    }
+
+    #[test]
+    fn a_value_is_asked_for_its_size_through_the_trait_of_its_position() {
+        for (kind, fragment, value) in [
+            (ExprKind::Node, "NodeFragment", "__expr0_fragment"),
+            (ExprKind::ElementName, "ElementNameFragment", "__expr0"),
+            (ExprKind::AttributeKey, "AttributeKeyFragment", "__expr0"),
+            (
+                ExprKind::AttributeValue,
+                "AttributeValueFragment",
+                "__expr0",
+            ),
+            (ExprKind::Attributes, "AttributeFragment", "__expr0"),
+        ] {
+            let out = rendered(kind);
+            let expected = format!("{fragment} :: size_hint (& {value})");
+            assert!(out.contains(&expected), "expected `{expected}` in {out}");
+        }
+    }
+
+    #[test]
+    fn a_named_attribute_asks_for_room_for_its_opening_and_closing_quote() {
+        let out = rendered(ExprKind::Attribute {
+            opening: " id=\"".to_owned(),
+        });
+        assert!(
+            out.contains(
+                "6usize + :: topcoat_view :: AttributeValueFragment :: size_hint (& __expr0)"
+            ),
+            "{out}"
+        );
     }
 }

@@ -18,8 +18,11 @@ pub(crate) struct Body {
     evaluate: TokenStream,
     /// What the scope writes, in source order.
     write: Vec<Write>,
-    /// Roughly how many bytes the scope writes around its child views.
+    /// Roughly how many bytes the scope writes around its child views, as
+    /// far as that is known when the macro runs.
     size_hint: usize,
+    /// Expressions that add to `size_hint` when the body runs.
+    size_hint_exprs: Vec<TokenStream>,
     /// The bindings of the child views, in position order.
     children: Vec<Ident>,
     counter: u32,
@@ -31,6 +34,7 @@ impl Body {
             evaluate: TokenStream::new(),
             write: Vec::new(),
             size_hint: 0,
+            size_hint_exprs: Vec::new(),
             children: Vec::new(),
             counter: 0,
         }
@@ -53,8 +57,11 @@ impl Body {
     /// `size_hint` is roughly how many bytes the statements write. The view
     /// asks for that much room before it is written, so the number is
     /// better too high than too low.
-    pub(super) fn write(&mut self, size_hint: usize, tokens: TokenStream) {
-        self.size_hint += size_hint;
+    pub(super) fn write(&mut self, size_hint: SizeHint, tokens: TokenStream) {
+        match size_hint {
+            SizeHint::Bytes(bytes) => self.size_hint += bytes,
+            SizeHint::Expr(expr) => self.size_hint_exprs.push(expr),
+        }
         if let Some(Write::Formatter(block)) = self.write.last_mut() {
             block.append_all(tokens);
         } else {
@@ -86,6 +93,7 @@ impl Body {
             evaluate,
             write,
             size_hint,
+            size_hint_exprs,
             children,
             ..
         } = self;
@@ -102,11 +110,20 @@ impl Body {
         quote! {
             #evaluate
             let mut __children = #topcoat_view::internal::Children::new([#(#children),*]);
-            __children.ready(#size_hint).await?;
+            __children.ready(#size_hint #(+ #size_hint_exprs)*).await?;
             #(#write)*
             __children.updates().await
         }
     }
+}
+
+/// Roughly how many bytes a step of the write part of a [`Body`] writes.
+pub(crate) enum SizeHint {
+    /// A number known when the macro runs.
+    Bytes(usize),
+    /// A `usize` expression over the bindings of the evaluate part, for a
+    /// size that depends on a value.
+    Expr(TokenStream),
 }
 
 /// One step of the write part of a [`Body`].
@@ -121,6 +138,14 @@ enum Write {
 mod tests {
     use super::*;
 
+    /// Writes the literal `text`.
+    fn write_literal(body: &mut Body, text: &str) {
+        body.write(
+            SizeHint::Bytes(text.len()),
+            quote! { __f.write_str_unescaped(#text); },
+        );
+    }
+
     /// Adds a child view bound to a fresh identifier.
     fn add_child(body: &mut Body) {
         let ident = body.fresh_ident();
@@ -130,8 +155,8 @@ mod tests {
     #[test]
     fn adjacent_writes_share_one_write_block() {
         let mut body = Body::new();
-        body.write(1, quote! { __f.write_str_unescaped("a"); });
-        body.write(1, quote! { __f.write_str_unescaped("b"); });
+        write_literal(&mut body, "a");
+        write_literal(&mut body, "b");
         let out = body.finish().to_string();
         assert_eq!(out.matches("Rendered :: write").count(), 1, "{out}");
     }
@@ -139,19 +164,26 @@ mod tests {
     #[test]
     fn the_body_asks_for_the_room_of_all_its_writes() {
         let mut body = Body::new();
-        body.write(3, quote! { __f.write_str_unescaped("abc"); });
+        write_literal(&mut body, "abc");
         add_child(&mut body);
-        body.write(4, quote! { __f.write_str_unescaped("defg"); });
+        body.write(
+            SizeHint::Expr(quote! { size_of(&value) }),
+            quote! { __f.node(cx, value); },
+        );
+        write_literal(&mut body, "defg");
         let out = body.finish().to_string();
-        assert!(out.contains("__children . ready (7usize)"), "{out}");
+        assert!(
+            out.contains("__children . ready (7usize + size_of (& value))"),
+            "{out}"
+        );
     }
 
     #[test]
     fn a_child_is_written_between_the_writes_around_it() {
         let mut body = Body::new();
-        body.write(1, quote! { __f.write_str_unescaped("a"); });
+        write_literal(&mut body, "a");
         add_child(&mut body);
-        body.write(1, quote! { __f.write_str_unescaped("b"); });
+        write_literal(&mut body, "b");
         let out = body.finish().to_string();
 
         let before = out.find("\"a\"").expect(&out);
@@ -178,7 +210,7 @@ mod tests {
     #[test]
     fn the_body_waits_before_it_writes_and_ends_with_its_updates() {
         let mut body = Body::new();
-        body.write(1, quote! { __f.write_str_unescaped("a"); });
+        write_literal(&mut body, "a");
         let out = body.finish().to_string();
         let ready = out.find("__children . ready (").expect(&out);
         let write = out.find("Rendered :: write").expect(&out);

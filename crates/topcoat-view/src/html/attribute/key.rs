@@ -20,11 +20,26 @@ use crate::{Formatter, Rendered, Unescaped};
 /// # }
 /// ```
 pub trait AttributeKeyFragment {
+    /// Returns roughly how many bytes this key takes when written.
+    ///
+    /// The room for the content is reserved from this number before the key
+    /// is written, so it is better too high than too low. The default suits
+    /// a short key.
+    #[inline]
+    fn size_hint(&self) -> usize {
+        32
+    }
+
     /// Writes this attribute key.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
 impl AttributeKeyFragment for String {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
     #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str(&self);
@@ -33,12 +48,22 @@ impl AttributeKeyFragment for String {
 
 impl AttributeKeyFragment for &str {
     #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str(self);
     }
 }
 
 impl AttributeKeyFragment for Unescaped<String> {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
     #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str_unescaped(&self.0);
@@ -47,12 +72,22 @@ impl AttributeKeyFragment for Unescaped<String> {
 
 impl AttributeKeyFragment for Unescaped<&'static str> {
     #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str_unescaped(self.0);
     }
 }
 
 impl AttributeKeyFragment for &String {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
     #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         self.as_str().fmt(cx, f);
@@ -63,6 +98,11 @@ impl<'b, T: ?Sized> AttributeKeyFragment for &&'b T
 where
     &'b T: AttributeKeyFragment,
 {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        (**self).size_hint()
+    }
+
     #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         (*self).fmt(cx, f);
@@ -75,6 +115,13 @@ macro_rules! impl_tuple {
         where
             $($ty: AttributeKeyFragment,)+
         {
+            #[inline]
+            #[allow(non_snake_case)]
+            fn size_hint(&self) -> usize {
+                let ($($ty,)+) = self;
+                0 $(+ $ty.size_hint())+
+            }
+
             #[inline]
             #[allow(non_snake_case)]
             fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
@@ -134,12 +181,22 @@ impl Borrow<str> for AttributeKey {
 
 impl AttributeKeyFragment for AttributeKey {
     #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         (&self).fmt(cx, f);
     }
 }
 
 impl AttributeKeyFragment for &AttributeKey {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
     #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str_unescaped(&self.0);

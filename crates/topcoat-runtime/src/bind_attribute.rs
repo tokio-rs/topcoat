@@ -24,6 +24,22 @@ where
     K: AttributeKeyFragment + Clone,
     V: AttributeValueFragment,
 {
+    fn size_hint(&self) -> usize {
+        /// The space before a key, `="` and the closing quote.
+        const AROUND: usize = 4;
+
+        let key = self.key.size_hint();
+        let evaluated = if self.value.evaluated.attribute_present() {
+            key + self.value.evaluated.size_hint() + AROUND
+        } else {
+            0
+        };
+        if self.value.is_static {
+            return evaluated;
+        }
+        evaluated + "data-topcoat-bind:".len() + key + self.value.js.size_hint() + AROUND
+    }
+
     #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         let Expr {

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use topcoat_core::context::Cx;
 
-use crate::{AttributeValueFragment, Formatter, Unescaped};
+use crate::{AttributeValueFragment, Formatter, HtmlContext, Unescaped};
 
 /// A value that can be written as a class list entry.
 ///
@@ -19,6 +19,16 @@ pub trait ClassFragment {
     /// space.
     fn is_present(&self) -> bool;
 
+    /// Returns roughly how many bytes this entry takes when written.
+    ///
+    /// The room for the content is reserved from this number before the
+    /// entry is written, so it is better too high than too low. The default
+    /// suits a short entry.
+    #[inline]
+    fn size_hint(&self) -> usize {
+        32
+    }
+
     /// Writes this class list entry.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
@@ -27,6 +37,11 @@ impl ClassFragment for &str {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
     }
 
     #[inline]
@@ -42,6 +57,11 @@ impl ClassFragment for String {
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
+    }
+
+    #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str(&self);
     }
@@ -51,6 +71,11 @@ impl ClassFragment for &String {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
     }
 
     #[inline]
@@ -66,6 +91,11 @@ impl ClassFragment for Unescaped<&'static str> {
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str_unescaped(self.0);
     }
@@ -75,6 +105,11 @@ impl ClassFragment for Cow<'static, str> {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
     }
 
     #[inline]
@@ -90,6 +125,11 @@ where
     #[inline]
     fn is_present(&self) -> bool {
         self.as_ref().is_some_and(T::is_present)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.as_ref().map_or(0, T::size_hint)
     }
 
     #[inline]
@@ -121,6 +161,14 @@ where
         match self {
             Self::Then(inner) => inner.is_present(),
             Self::Else(inner) => inner.is_present(),
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        match self {
+            Self::Then(inner) => inner.size_hint(),
+            Self::Else(inner) => inner.size_hint(),
         }
     }
 
@@ -173,6 +221,10 @@ pub trait ClassEntries {
     /// Returns whether any entry contributes to the class list.
     fn any_present(&self) -> bool;
 
+    /// Returns roughly how many bytes the entries take when written,
+    /// separators included.
+    fn size_hint(&self) -> usize;
+
     /// Writes every entry through `writer`.
     fn write_entries(self, cx: &Cx, writer: &mut ClassWriter<'_, '_>);
 }
@@ -184,6 +236,12 @@ where
     #[inline]
     fn any_present(&self) -> bool {
         self.is_present()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        // The separator before the entry.
+        ClassFragment::size_hint(self) + 1
     }
 
     #[inline]
@@ -199,6 +257,11 @@ impl ClassEntries for () {
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        0
+    }
+
+    #[inline]
     fn write_entries(self, _cx: &Cx, _writer: &mut ClassWriter<'_, '_>) {}
 }
 
@@ -209,6 +272,11 @@ where
     #[inline]
     fn any_present(&self) -> bool {
         self.iter().any(ClassEntries::any_present)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.iter().map(ClassEntries::size_hint).sum()
     }
 
     #[inline]
@@ -226,6 +294,11 @@ where
     #[inline]
     fn any_present(&self) -> bool {
         self.iter().any(ClassEntries::any_present)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.iter().map(ClassEntries::size_hint).sum()
     }
 
     #[inline]
@@ -247,6 +320,13 @@ macro_rules! impl_tuple {
             fn any_present(&self) -> bool {
                 let ($($ty,)+) = self;
                 $($ty.any_present())||+
+            }
+
+            #[inline]
+            #[allow(non_snake_case)]
+            fn size_hint(&self) -> usize {
+                let ($($ty,)+) = self;
+                0 $(+ ClassEntries::size_hint($ty))+
             }
 
             #[inline]
@@ -303,6 +383,11 @@ where
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        ClassEntries::size_hint(&self.0)
+    }
+
+    #[inline]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         self.0.write_entries(cx, &mut ClassWriter::new(f));
     }
@@ -315,6 +400,11 @@ where
     #[inline]
     fn is_present(&self) -> bool {
         self.0.any_present()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        ClassEntries::size_hint(&self.0)
     }
 
     #[inline]
@@ -354,6 +444,17 @@ mod tests {
         let class = Class(());
         assert!(!class.attribute_present());
         assert_eq!(render(class), "");
+    }
+
+    #[test]
+    fn the_size_hint_covers_the_entries_and_their_separators() {
+        let class = Class(("btn", Unescaped::new_unchecked("btn-lg"), Some("active")));
+        assert!(AttributeValueFragment::size_hint(&class) >= render(class).len());
+    }
+
+    #[test]
+    fn a_class_list_without_entries_takes_no_room() {
+        assert_eq!(AttributeValueFragment::size_hint(&Class(())), 0);
     }
 
     #[test]

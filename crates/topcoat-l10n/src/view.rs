@@ -10,6 +10,11 @@ impl AttributeValueFragment for Direction {
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        self.as_str().len()
+    }
+
+    #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         f.write_str(self.as_str());
     }

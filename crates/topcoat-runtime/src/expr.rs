@@ -107,6 +107,19 @@ impl<T> NodeFragment for Expr<T>
 where
     T: NodeFragment,
 {
+    fn size_hint(&self) -> usize {
+        /// The bytes the two marker comments take around the source and
+        /// the value.
+        const MARKERS: usize =
+            "<!--::topcoat::expr::start(\"\")-->".len() + "<!--::topcoat::expr::end-->".len();
+
+        let evaluated = self.evaluated.size_hint();
+        if self.is_static {
+            return evaluated;
+        }
+        MARKERS + topcoat_view::AttributeValueFragment::size_hint(&self.js) + evaluated
+    }
+
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if self.is_static {
             self.evaluated.fmt(cx, f);

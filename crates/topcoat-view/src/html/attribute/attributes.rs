@@ -106,6 +106,12 @@ impl Attributes {
 }
 
 impl AttributeFragment for Attributes {
+    fn size_hint(&self) -> usize {
+        self.iter()
+            .map(|(key, value)| Attribute::new(key, value).size_hint())
+            .sum()
+    }
+
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         for (key, value) in self {
             Attribute::new(key, value).fmt(cx, f);
