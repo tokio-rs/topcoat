@@ -6,7 +6,6 @@ use lettre::message::{
     Message,
     header::{ContentType, HeaderName},
 };
-use topcoat_core::context::Cx;
 use topcoat_view::{View, ViewExt};
 use uuid::Uuid;
 
@@ -232,7 +231,7 @@ impl MailBuilder {
         self
     }
 
-    /// Sets the HTML body, resolving the view and rendering it with `cx`.
+    /// Sets the HTML body to the content of the view.
     ///
     /// # Errors
     ///
@@ -241,7 +240,7 @@ impl MailBuilder {
     /// # Panics
     ///
     /// Panics if the view is live.
-    pub async fn html(mut self, cx: &Cx, view: impl View) -> topcoat_core::error::Result<Self> {
+    pub async fn html(mut self, view: impl View) -> topcoat_core::error::Result<Self> {
         self.html = Some(view.single().await?.html);
         Ok(self)
     }
@@ -462,7 +461,7 @@ impl From<&String> for TextBody {
 #[cfg(test)]
 mod tests {
     use topcoat::view::view;
-    use topcoat_core::error::Result;
+    use topcoat_core::{context::Cx, error::Result};
 
     use super::*;
 
@@ -487,7 +486,7 @@ mod tests {
             .bcc([Mailbox::new("dan@example.com")?])
             .reply_to([Mailbox::new("replies@example.com")?])
             .subject("Hello")
-            .html(cx, view! { <p>"Hello"</p> })
+            .html(view! { <p>"Hello"</p> })
             .await?
             .text("Hello there")
             .attachments([Attachment::new("invoice.pdf", "application/pdf", b"%PDF-")])
@@ -550,35 +549,32 @@ mod tests {
         let cx = &Cx::new();
 
         let derived = addressed()?
-            .html(
-                cx,
-                view! {
-                    <p>
-                        "Hi "
-                        <b>"Bob"</b>
-                    </p>
-                },
-            )
+            .html(view! {
+                <p>
+                    "Hi "
+                    <b>"Bob"</b>
+                </p>
+            })
             .await?
             .build()?;
         assert_eq!(derived.text(), Some("Hi Bob"));
 
         let declared = addressed()?
-            .html(cx, view! { <p>"Hi"</p> })
+            .html(view! { <p>"Hi"</p> })
             .await?
             .text("Hey")
             .build()?;
         assert_eq!(declared.text(), Some("Hey"));
 
         let opted_out = addressed()?
-            .html(cx, view! { <p>"Hi"</p> })
+            .html(view! { <p>"Hi"</p> })
             .await?
             .text(TextBody::None)
             .build()?;
         assert_eq!(opted_out.text(), None);
 
         let nothing_to_derive = addressed()?
-            .html(cx, view! { <img src="cid:logo"> })
+            .html(view! { <img src="cid:logo"> })
             .await?
             .build()?;
         assert_eq!(nothing_to_derive.text(), None);

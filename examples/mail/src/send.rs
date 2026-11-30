@@ -21,23 +21,20 @@ pub(crate) async fn send_welcome(cx: &Cx, Form(recipient): Form<Recipient>) -> R
         .subject(format!("Welcome, {}!", recipient.name))
         // Mail clients support less CSS than browsers, so the styles stay
         // simple and inline.
-        .html(
-            cx,
-            view! {
-                <div style="font-family: sans-serif; max-width: 30rem">
-                    // `cid:ferris` references the inline attachment below.
-                    <img src="cid:ferris" alt="Ferris the crab" width="120">
+        .html(view! {
+            <div style="font-family: sans-serif; max-width: 30rem">
+                // `cid:ferris` references the inline attachment below.
+                <img src="cid:ferris" alt="Ferris the crab" width="120">
 
-                    <h1 style="font-size: 1.25rem">
-                        "Welcome, "
-                        (&recipient.name)
-                        "!"
-                    </h1>
+                <h1 style="font-size: 1.25rem">
+                    "Welcome, "
+                    (&recipient.name)
+                    "!"
+                </h1>
 
-                    <p>"Your account is ready. The attached notes get you started."</p>
-                </div>
-            },
-        )
+                <p>"Your account is ready. The attached notes get you started."</p>
+            </div>
+        })
         .await?
         // Without a `text` call, the plain-text alternative is derived from
         // the HTML.

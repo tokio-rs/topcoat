@@ -48,13 +48,10 @@ async fn welcome(cx: &Cx) -> Result<&'static str> {
         .from(Mailbox::named("Topcoat", "welcome@example.com")?)
         .to([Mailbox::new("ada@example.com")?])
         .subject("Welcome, Ada!")
-        .html(
-            cx,
-            view! {
-                <h1>"Welcome!"</h1>
-                <p>"Your account is ready."</p>
-            },
-        )
+        .html(view! {
+            <h1>"Welcome!"</h1>
+            <p>"Your account is ready."</p>
+        })
         .await?
         .build()?;
 
@@ -82,13 +79,10 @@ let mail = Mail::builder()
 #   .from(Mailbox::new("billing@example.com")?)
 #   .to([Mailbox::new("ada@example.com")?])
     .subject("Your invoice")
-    .html(
-        cx,
-        view! {
-            <img src="cid:logo" alt="Example logo">
-            <p>"The invoice is attached."</p>
-        },
-    )
+    .html(view! {
+        <img src="cid:logo" alt="Example logo">
+        <p>"The invoice is attached."</p>
+    })
     .await?
     .attachments([
         Attachment::inline("logo", "image/png", b"\x89PNG"),
