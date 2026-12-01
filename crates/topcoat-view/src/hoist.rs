@@ -10,7 +10,8 @@
 
 use std::{
     cell::RefCell,
-    hash::Hash,
+    collections::HashSet,
+    hash::{BuildHasherDefault, Hash, Hasher},
     mem,
     pin::Pin,
     task::{Context, Poll, ready},
@@ -41,6 +42,31 @@ impl HoistKey {
         let mut hasher = SipHasher13::new();
         key.hash(&mut hasher);
         Self(hasher.finish128().as_u128())
+    }
+}
+
+/// Passes the bits of a [`HoistKey`] through as its hash.
+///
+/// A key is already a high quality hash, so hashing it again only adds
+/// work.
+#[derive(Debug, Default)]
+struct HoistKeyHasher(u64);
+
+impl Hasher for HoistKeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(byte);
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn write_u128(&mut self, n: u128) {
+        // Half of the bits of a key are enough to tell keys apart.
+        self.0 = n as u64;
     }
 }
 
@@ -87,8 +113,7 @@ impl Hoist {
     #[track_caller]
     pub fn write_once(key: HoistKey, build: impl FnOnce(&mut Formatter<'_>)) {
         Self::current(|collected| {
-            if !collected.keys.contains(&key) {
-                collected.keys.push(key);
+            if collected.keys.insert(key) {
                 build(&mut Formatter::new(&mut collected.out));
             }
         });
@@ -145,7 +170,7 @@ struct Collected {
     /// The parts, in the order they were hoisted.
     out: Rendered,
     /// The keys of the parts hoisted at most once.
-    keys: Vec<HoistKey>,
+    keys: HashSet<HoistKey, BuildHasherDefault<HoistKeyHasher>>,
 }
 
 /// Puts the collection of the outer view back in place on drop, also when
