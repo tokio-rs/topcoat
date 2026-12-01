@@ -137,24 +137,31 @@ impl AttributeValueFragment for AbsoluteUrl<'_> {
     }
 
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
-        let url = match self.0 {
-            Url::Str(url) => url,
+        match self.0 {
+            Url::Str(url) => {
+                if is_site_relative(url) {
+                    f.write_str(base_url(cx).as_str());
+                }
+                f.write_str(url);
+            }
             #[cfg(feature = "router")]
-            Url::Current => uri(cx).path(),
+            Url::Current => {
+                let path = uri(cx).path();
+                if is_site_relative(path) {
+                    f.write_str(base_url(cx).as_str());
+                }
+                f.write_str(path);
+            }
             #[cfg(feature = "router")]
             Url::Route(target) => {
-                return AttributeValueFragment::fmt(Href::new(*target, ()).absolute(), cx, f);
+                AttributeValueFragment::fmt(Href::new(*target, ()).absolute(), cx, f);
             }
             // An asset takes its form from the context.
             #[cfg(feature = "asset")]
             Url::Asset(asset) => {
-                return AttributeValueFragment::fmt(*asset, &cx.with(UrlForm::Absolute), f);
+                AttributeValueFragment::fmt(*asset, &cx.with(UrlForm::Absolute), f);
             }
-        };
-        if is_site_relative(url) {
-            f.write_str(base_url(cx).as_str());
         }
-        f.write_str(url);
     }
 }
 

@@ -132,15 +132,15 @@ pub fn run(root: &Path, config: &Config, dry_run: bool) -> Result<ExitCode> {
         }
         if config.build && !server::interrupted() {
             println!("{} {}", style("build").cyan().bold(), app.name);
-            match server::build(
-                app,
-                config,
-                &data_dir,
-                &logs.join(format!("{}.build.log", app.id)),
-            ) {
+            let log = logs.join(format!("{}.build.log", app.id));
+            match server::build(app, config, &data_dir, &log) {
                 Ok(elapsed) => result.build_secs = Some(elapsed.as_secs_f64()),
                 Err(error) => {
-                    warn(&format!("build of {} failed: {error:#}", app.id));
+                    warn(&format!(
+                        "build of {} failed: {error:#}\n{}",
+                        app.id,
+                        server::tail(&log, 30)
+                    ));
                     result.status = AppStatus::BuildFailed;
                     result.error = Some(format!("{error:#}"));
                     results.apps.push(result);
@@ -210,7 +210,11 @@ impl Bench<'_> {
         let mut server = match Server::start(app, self.config, self.data_dir, &log) {
             Ok(server) => server,
             Err(error) => {
-                warn(&format!("{} did not start: {error:#}", app.id));
+                warn(&format!(
+                    "{} did not start: {error:#}\n{}",
+                    app.id,
+                    server::tail(&log, 30)
+                ));
                 result.status = AppStatus::StartFailed;
                 result.error = Some(format!("{error:#}"));
                 return;

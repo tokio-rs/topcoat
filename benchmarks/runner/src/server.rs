@@ -10,7 +10,7 @@ use std::{
     io::{BufRead, BufReader, Seek, SeekFrom},
     net::TcpListener,
     os::unix::process::CommandExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{
         Mutex,
@@ -174,8 +174,8 @@ pub fn cpu_affinity(config: &Config) -> Option<String> {
 /// Runs the app's build commands, appending their output to `log`. Returns the build time.
 pub fn build(app: &Manifest, config: &Config, data_dir: &Path, log: &Path) -> Result<Duration> {
     let started = Instant::now();
-    for command in &app.build.commands {
-        let command = app.expand(command, config);
+    for template in &app.build.commands {
+        let command = app.expand(template, config);
         eprintln!("    {} {command}", console::style("$").dim());
         let output = log_file(log)?;
         let status = shell(
@@ -190,12 +190,12 @@ pub fn build(app: &Manifest, config: &Config, data_dir: &Path, log: &Path) -> Re
         .stdout(output.try_clone()?)
         .stderr(output)
         .status()
-        .with_context(|| format!("cannot run `{command}`"))?;
+        .with_context(|| format!("cannot run `{template}`"))?;
         if interrupted() {
             bail!("interrupted");
         }
         if !status.success() {
-            bail!("`{command}` failed with {status}\n{}", tail(log, 30));
+            bail!("`{template}` failed with {status}");
         }
     }
     Ok(started.elapsed())
@@ -223,7 +223,6 @@ pub struct Server {
     /// The CPUs the app is pinned to, if any.
     pub affinity: Option<String>,
     stop_timeout: Duration,
-    log: PathBuf,
 }
 
 impl Server {
@@ -242,7 +241,7 @@ impl Server {
             .stderr(output)
             .process_group(0)
             .spawn()
-            .with_context(|| format!("cannot start `{command}`"))?;
+            .with_context(|| format!("cannot start `{}`", app.run.command))?;
         let group = i32::try_from(child.id()).context("pid out of range")?;
         if let Ok(mut groups) = GROUPS.lock() {
             groups.push(group);
@@ -254,7 +253,6 @@ impl Server {
             startup: Duration::ZERO,
             affinity,
             stop_timeout: Duration::from_secs(app.run.stop_timeout_secs),
-            log: log.to_path_buf(),
         };
         server.startup = server
             .wait_ready(started, Duration::from_secs(app.run.ready_timeout_secs))
@@ -272,19 +270,15 @@ impl Server {
                 return Ok(started.elapsed());
             }
             if let Some(status) = self.child.try_wait()? {
-                bail!(
-                    "the app exited during startup with {status}\n{}",
-                    tail(&self.log, 30)
-                );
+                bail!("the app exited during startup with {status}");
             }
             if interrupted() {
                 bail!("interrupted");
             }
             if started.elapsed() > timeout {
                 bail!(
-                    "the app did not answer GET /health with 200 within {}s\n{}",
-                    timeout.as_secs(),
-                    tail(&self.log, 30)
+                    "the app did not answer GET /health with 200 within {}s",
+                    timeout.as_secs()
                 );
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -353,7 +347,10 @@ fn log_file(path: &Path) -> Result<File> {
         .create(true)
         .append(true)
         .open(path)
-        .with_context(|| format!("cannot open {}", path.display()))
+        .with_context(|| {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            format!("cannot open the log file {}", name.display())
+        })
 }
 
 /// The last `lines` lines of a log file, indented for display.

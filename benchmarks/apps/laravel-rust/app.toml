@@ -5,7 +5,7 @@ kind = "rust"
 rendering = "ssr"
 description = "Laravel Rust (beta) on its Axum and Tokio server with MiniJinja views, the default web middleware group, Vite with Tailwind, and a small plain JS file for the two interactive pieces."
 requires = ["cargo", "npm"]
-version_command = "cargo tree --invert laravel-rust --edges normal --depth 0 --prefix none"
+version_command = "cargo tree --invert laravel-rust --edges normal --depth 0 --prefix none | awk '{ print $1, $2 }'"
 # The binary reads its views and the Vite build from disk next to it.
 artifacts = ["target/{profile}/harbor-laravel-rust", "resources/views", "public/build"]
 

@@ -5,7 +5,7 @@ kind = "rust"
 rendering = "ssr+hydration"
 description = "Dioxus 0.7 fullstack: Axum server-side rendering with server functions, the Dioxus router and rsx! components hydrated in the browser as WebAssembly."
 requires = ["cargo", "dx", "tailwindcss", "wasm-bindgen", "wasm-opt"]
-version_command = "cargo tree --locked --invert dioxus --edges normal --depth 0 --prefix none --features server"
+version_command = "cargo tree --locked --invert dioxus --edges normal --depth 0 --prefix none --features server | awk '{ print $1, $2 }'"
 # The server binary and the `public/` directory with the client bundle and the stylesheet.
 artifacts = ["dist"]
 

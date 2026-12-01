@@ -5,7 +5,7 @@ kind = "rust"
 rendering = "islands"
 description = "Leptos with leptos_axum in islands mode: default SSR mode with components reading the store synchronously (no async data, so each page renders in one pass), two #[island]s hydrated from a small WebAssembly bundle, plain Axum JSON routes."
 requires = ["cargo", "cargo-leptos", "wasm-bindgen", "wasm-opt", "tailwindcss"]
-version_command = "cargo tree --invert leptos --edges normal --depth 0 --prefix none"
+version_command = "cargo tree --invert leptos --edges normal --depth 0 --prefix none | awk '{ print $1, $2 }'"
 artifacts = ["target/{profile}/harbor-leptos-islands", "target/site"]
 
 [build]

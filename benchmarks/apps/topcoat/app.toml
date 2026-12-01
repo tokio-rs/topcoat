@@ -5,7 +5,7 @@ kind = "rust"
 rendering = "ssr"
 description = "Topcoat on Tokio with view! components, module routing, Tailwind and assets bundled by the Topcoat CLI, and Topcoat's browser runtime for the two interactive pieces."
 requires = ["cargo", "tailwindcss"]
-version_command = "cargo tree --invert topcoat --edges normal --depth 0 --prefix none"
+version_command = "cargo tree --invert topcoat --edges normal --depth 0 --prefix none | awk '{ print $1, $2 }'"
 # The binary and the asset bundle `topcoat asset bundle` writes next to it. The app is a member of
 # the repository's workspace, so both live in the workspace's target directory.
 artifacts = ["../../../target/{profile}/harbor-topcoat", "../../../target/{profile}/assets"]
