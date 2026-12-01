@@ -14,6 +14,8 @@ impl AttributeValueFragment for Asset {
     /// applies.
     #[track_caller]
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
-        f.write_str(&asset_config(cx).resolve(cx, self));
+        asset_config(cx)
+            .fmt_url(cx, self, f)
+            .expect("writing to a formatter cannot fail");
     }
 }
