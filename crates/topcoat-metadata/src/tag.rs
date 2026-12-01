@@ -5,11 +5,11 @@
 //! tag with your own markup. Read [`metadata`](crate::metadata) once and pass
 //! the result to each component.
 
-use topcoat_core::{context::Cx, error::Result, url_form::UrlForm};
+use topcoat_core::{context::Cx, error::Result};
 use topcoat_view::View;
 use topcoat_view_macro::{component, view};
 
-use crate::PageMetadata;
+use crate::{AbsoluteUrl, PageMetadata};
 
 /// Declares UTF-8 with `<meta charset="utf-8">`.
 ///
@@ -70,10 +70,9 @@ pub async fn canonical(
     /// The combined metadata to render.
     metadata: &PageMetadata,
 ) -> Result<impl View> {
-    let cx = cx.with(UrlForm::Absolute);
     Ok(view! {
         if let Some(canonical) = metadata.canonical() {
-            <link rel="canonical" href=(canonical)>
+            <link rel="canonical" href=(AbsoluteUrl(canonical))>
         }
     })
 }
@@ -125,7 +124,6 @@ pub async fn open_graph(
     metadata: &PageMetadata,
 ) -> Result<impl View> {
     let og = metadata.open_graph();
-    let absolute = cx.with(UrlForm::Absolute);
     Ok(view! {
         <meta property="og:type" content=(og.kind().as_str())>
         if let Some(og_title) = og.title() {
@@ -137,26 +135,21 @@ pub async fn open_graph(
         if let Some(site_name) = og.site_name() {
             <meta property="og:site_name" content=(site_name)>
         }
-        ({
-            let cx = &absolute;
-            view! {
-                if let Some(url) = og.url() {
-                    <meta property="og:url" content=(url)>
-                }
-                for image in og.images() {
-                    <meta property="og:image" content=(&image.url)>
-                    if let Some(width) = image.width {
-                        <meta property="og:image:width" content=(width)>
-                    }
-                    if let Some(height) = image.height {
-                        <meta property="og:image:height" content=(height)>
-                    }
-                    if let Some(alt) = &image.alt {
-                        <meta property="og:image:alt" content=(alt)>
-                    }
-                }
+        if let Some(url) = og.url() {
+            <meta property="og:url" content=(AbsoluteUrl(url))>
+        }
+        for image in og.images() {
+            <meta property="og:image" content=(AbsoluteUrl(&image.url))>
+            if let Some(width) = image.width {
+                <meta property="og:image:width" content=(width)>
             }
-        })
+            if let Some(height) = image.height {
+                <meta property="og:image:height" content=(height)>
+            }
+            if let Some(alt) = &image.alt {
+                <meta property="og:image:alt" content=(alt)>
+            }
+        }
     })
 }
 

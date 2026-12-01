@@ -125,6 +125,39 @@ impl AttributeValueFragment for &Url {
     }
 }
 
+/// A [`Url`] that renders in the absolute form in an HTML attribute,
+/// whatever [URL form](url_form) the view uses.
+#[cfg(feature = "view")]
+pub(crate) struct AbsoluteUrl<'a>(pub(crate) &'a Url);
+
+#[cfg(feature = "view")]
+impl AttributeValueFragment for AbsoluteUrl<'_> {
+    fn attribute_present(&self) -> bool {
+        true
+    }
+
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        let url = match self.0 {
+            Url::Str(url) => url,
+            #[cfg(feature = "router")]
+            Url::Current => uri(cx).path(),
+            #[cfg(feature = "router")]
+            Url::Route(target) => {
+                return AttributeValueFragment::fmt(Href::new(*target, ()).absolute(), cx, f);
+            }
+            // An asset takes its form from the context.
+            #[cfg(feature = "asset")]
+            Url::Asset(asset) => {
+                return AttributeValueFragment::fmt(*asset, &cx.with(UrlForm::Absolute), f);
+            }
+        };
+        if is_site_relative(url) {
+            f.write_str(base_url(cx).as_str());
+        }
+        f.write_str(url);
+    }
+}
+
 /// Adds the base URL when `cx` requests absolute URLs and `url` is relative
 /// to the site root. Otherwise, returns `url` unchanged.
 fn in_form<'a>(cx: &Cx, url: Cow<'a, str>) -> Cow<'a, str> {
@@ -144,10 +177,15 @@ fn write_base(cx: &Cx, url: &str, f: &mut Formatter<'_>) {
 }
 
 /// Checks whether `url` needs a base URL to match the form requested by `cx`.
-///
-/// Only paths starting with a single `/` need the prefix. The base URL has
-/// no trailing slash, so it can go directly before the path.
 fn needs_base(cx: &Cx, url: &str) -> bool {
+    url_form(cx) == UrlForm::Absolute && is_site_relative(url)
+}
+
+/// Checks whether `url` is a path relative to the site root.
+///
+/// Only these paths take a base URL in the absolute form. The base URL has
+/// no trailing slash, so it can go directly before the path.
+fn is_site_relative(url: &str) -> bool {
     // `//host/path` is relative to the scheme only, not to the site root.
-    url_form(cx) == UrlForm::Absolute && url.starts_with('/') && !url.starts_with("//")
+    url.starts_with('/') && !url.starts_with("//")
 }
