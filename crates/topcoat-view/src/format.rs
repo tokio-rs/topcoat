@@ -205,6 +205,8 @@ impl<'a> Formatter<'a> {
 
     /// Writes rendered HTML verbatim and declares its status code and
     /// headers.
+    // Only the headers are taken by value.
+    #[cfg_attr(not(feature = "http"), allow(clippy::needless_pass_by_value))]
     pub(crate) fn write_rendered(&mut self, rendered: Rendered) {
         self.write_str_unescaped(&rendered.html);
         #[cfg(feature = "http")]
