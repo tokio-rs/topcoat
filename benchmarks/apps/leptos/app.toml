@@ -5,7 +5,7 @@ kind = "rust"
 rendering = "ssr+hydration"
 description = "Leptos with leptos_axum: SSR with SsrMode::Async on the data pages (server functions as resources), whole-app hydration of a WebAssembly bundle with leptos_router, plain Axum JSON routes."
 requires = ["cargo", "cargo-leptos", "wasm-bindgen", "wasm-opt", "tailwindcss"]
-version_command = "cargo tree --invert leptos --edges normal --depth 0 --prefix none"
+version_command = "cargo tree --invert leptos --edges normal --depth 0 --prefix none | awk '{ print $1, $2 }'"
 artifacts = ["target/{profile}/harbor-leptos", "target/site"]
 
 [build]

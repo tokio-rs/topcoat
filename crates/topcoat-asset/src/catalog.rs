@@ -70,6 +70,11 @@ impl AssetCatalog {
     pub fn assets(&self) -> impl Iterator<Item = &BundledAsset> {
         self.bundled_assets.values()
     }
+
+    /// Iterate over every bundled asset with its id, in arbitrary order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (AssetId, &BundledAsset)> {
+        self.bundled_assets.iter().map(|(&id, asset)| (id, asset))
+    }
 }
 
 /// A bundle's catalog, dropping the bundle directory.

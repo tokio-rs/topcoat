@@ -5,7 +5,7 @@ kind = "rust"
 rendering = "ssr"
 description = "Axum on Tokio with Maud compile-time templates, tower-http compression and a small plain JS file for the two interactive pieces."
 requires = ["cargo", "tailwindcss"]
-version_command = "cargo tree --invert axum --edges normal --depth 0 --prefix none"
+version_command = "cargo tree --invert axum --edges normal --depth 0 --prefix none | awk '{ print $1, $2 }'"
 # Assets are embedded in the binary.
 artifacts = ["target/{profile}/harbor-axum-maud"]
 
