@@ -763,7 +763,7 @@ mod tests {
             "profile": "standard", "apps": [], "skip": [], "scenarios": [], "skip_scenarios": [],
             "warmup": "5s", "duration": "10s", "runs": 1, "connections": [64], "threads": 0,
             "compression": false, "allocator": "jemalloc", "cooldown": "2s", "build": true,
-            "payload": true, "output_dir": "results", "open": false, "sample_interval": "250ms",
+            "payload": true, "open": false, "sample_interval": "250ms",
             "request_timeout": "10s", "idle_settle": "2s", "cart_count": 3,
             "thread_limit_margin": 0.5, "expected_tools": {},
             "latency": {

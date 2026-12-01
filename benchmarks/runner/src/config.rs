@@ -84,6 +84,9 @@ pub struct Config {
     pub cooldown: Dur,
     pub build: bool,
     pub payload: bool,
+    /// Left out of `results.json`: it says nothing about the measurements and can be a
+    /// local absolute path.
+    #[serde(skip_serializing, default)]
     pub output_dir: PathBuf,
     pub open: bool,
     pub sample_interval: Dur,
