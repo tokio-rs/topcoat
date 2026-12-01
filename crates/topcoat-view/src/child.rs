@@ -6,8 +6,8 @@ use std::{
 use topcoat_core::error::Result;
 
 use crate::{
-    BoxView, View, ViewFirst, ViewSwap,
-    internal::{LiveView, MoveView, ScopeView},
+    BoxView, First, Swap, View,
+    internal::{BlockView, LiveView},
 };
 
 /// Child content passed to a component.
@@ -61,27 +61,30 @@ macro_rules! child_from_view {
 }
 
 child_from_view! {
-    /// A `view!` template passes as child content.
-    impl<V> for ScopeView<V>
-}
-
-child_from_view! {
     /// A `live!` region passes as child content.
     impl<Fut> for LiveView<Fut>
 }
 
 child_from_view! {
-    /// A captured view block passes as child content.
-    impl<Fut> for MoveView<Fut>
+    /// A `view!` template passes as child content.
+    impl<Fut> for BlockView<Fut>
 }
 
-/// The children's view polls through in place.
+/// Child content forwards to the view it wraps.
 impl View for Child<'_> {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<ViewFirst>> {
-        self.get_mut().view.as_mut().poll_first(cx)
+    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
+        self.view.as_mut().poll_first(cx)
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<ViewSwap>>> {
-        self.get_mut().view.as_mut().poll_swap(cx)
+    fn fmt_first(mut self: Pin<&mut Self>) {
+        self.view.as_mut().fmt_first();
+    }
+
+    fn poll_swap(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
+        self.view.as_mut().poll_swap(cx)
+    }
+
+    fn fmt_swap(mut self: Pin<&mut Self>) {
+        self.view.as_mut().fmt_swap();
     }
 }

@@ -1,7 +1,7 @@
 use topcoat::{
     Result,
     context::Cx,
-    view::{Attributes, Child, PromotedStr, StaticClass, View, class, component, view},
+    view::{Attributes, Child, StaticClass, View, class, component, view},
 };
 
 /// How a [`toggle`] relates to the others sharing its `name`.
@@ -19,10 +19,10 @@ pub enum ToggleKind {
 
 impl ToggleKind {
     /// The native input type that manages this toggle's selection behavior.
-    fn input_type(self) -> PromotedStr {
+    fn input_type(self) -> &'static str {
         match self {
-            Self::Independent => PromotedStr(&"checkbox"),
-            Self::Exclusive => PromotedStr(&"radio"),
+            Self::Independent => "checkbox",
+            Self::Exclusive => "radio",
         }
     }
 }

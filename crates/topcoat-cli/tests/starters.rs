@@ -73,6 +73,17 @@ fn mixed_choices_compile() {
     );
 }
 
+/// The todo example with Datastar, which no preset selects.
+#[test]
+#[ignore = "slow; compiles a starter application"]
+fn datastar_example_compiles() {
+    check(
+        "datastar-example",
+        &["--minimal", "--interaction", "datastar", "--example"],
+        false,
+    );
+}
+
 /// Generates an application with `args`, compiles it without warnings, and, with
 /// `tailwind`, checks that the stylesheet has a rule for every class the pages use.
 fn check(name: &str, args: &[&str], tailwind: bool) {

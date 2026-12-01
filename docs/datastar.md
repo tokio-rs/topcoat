@@ -88,7 +88,7 @@ use topcoat::{
 #[route(POST)]
 async fn create(cx: &Cx) -> Result<PatchElements> {
     let entry = view! { <li>"A new entry"</li> }.single().await?;
-    Ok(PatchElements::new(entry.render(cx))
+    Ok(PatchElements::new(entry.html)
         .selector("#feed")
         .mode(ElementPatchMode::Prepend))
 }
@@ -157,11 +157,11 @@ use topcoat::{
     context::Cx,
     datastar::{DatastarMode, DatastarSelector, ElementPatchMode},
     router::route,
-    view::{ViewExt, ViewHandle, view},
+    view::{Rendered, ViewExt, view},
 };
 
 #[route(POST)]
-async fn save(cx: &Cx) -> Result<(DatastarSelector, DatastarMode, ViewHandle)> {
+async fn save(cx: &Cx) -> Result<(DatastarSelector, DatastarMode, Rendered)> {
     let status = view! { <p>"Saved!"</p> }.single().await?;
     Ok((
         DatastarSelector::from("#status"),

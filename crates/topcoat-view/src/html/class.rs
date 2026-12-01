@@ -2,9 +2,9 @@ use std::borrow::Cow;
 
 use topcoat_core::context::Cx;
 
-use crate::{AttributeValueViewParts, PartsWriter, PromotedStr, StaticStr, Unescaped};
+use crate::{AttributeValueFragment, Formatter, HtmlContext, Unescaped};
 
-/// Converts a value used as a class list entry into view parts.
+/// A value that can be written as a class list entry.
 ///
 /// Implement this trait to use a type in
 /// [`class!`](https://docs.rs/topcoat/latest/topcoat/view/macro.class.html)
@@ -12,119 +12,115 @@ use crate::{AttributeValueViewParts, PartsWriter, PromotedStr, StaticStr, Unesca
 ///
 /// [`is_present`](Self::is_present) controls whether an entry contributes
 /// text and a separator. For example, `None` and empty strings are absent.
-pub trait ClassViewParts {
+pub trait ClassFragment {
     /// Returns whether this value contributes to the class list.
     ///
     /// An absent value is skipped entirely and does not produce a separating
     /// space.
     fn is_present(&self) -> bool;
 
-    /// Appends this value to the class list being built.
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>);
+    /// Returns roughly how many bytes this entry takes when written.
+    ///
+    /// The room for the content is reserved from this number before the
+    /// entry is written, so it is better too high than too low. The default
+    /// suits a short entry.
+    #[inline]
+    fn size_hint(&self) -> usize {
+        32
+    }
+
+    /// Writes this class list entry.
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
-impl ClassViewParts for &str {
+impl ClassFragment for &str {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_str(self);
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(self);
     }
 }
 
-impl ClassViewParts for String {
+impl ClassFragment for String {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self);
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl ClassViewParts for &String {
+impl ClassFragment for &String {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        ClassViewParts::into_view_parts(self.as_str(), cx, parts);
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        ClassFragment::fmt(self.as_str(), cx, f);
     }
 }
 
-impl ClassViewParts for PromotedStr {
+impl ClassFragment for Unescaped<&'static str> {
     #[inline]
     fn is_present(&self) -> bool {
         !self.0.is_empty()
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str(self.0);
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(self.0);
     }
 }
 
-impl ClassViewParts for StaticStr {
-    #[inline]
-    fn is_present(&self) -> bool {
-        !self.0.is_empty()
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str(self.0);
-    }
-}
-
-impl ClassViewParts for Unescaped<PromotedStr> {
-    #[inline]
-    fn is_present(&self) -> bool {
-        !self.0.0.is_empty()
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str_unescaped(self.0.0);
-    }
-}
-
-impl ClassViewParts for Unescaped<StaticStr> {
-    #[inline]
-    fn is_present(&self) -> bool {
-        !self.0.0.is_empty()
-    }
-
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0.0);
-    }
-}
-
-impl ClassViewParts for Cow<'static, str> {
+impl ClassFragment for Cow<'static, str> {
     #[inline]
     fn is_present(&self) -> bool {
         !self.is_empty()
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        match self {
-            Cow::Borrowed(value) => parts.push_static_str(value),
-            Cow::Owned(value) => parts.push_string(value),
-        };
+    fn size_hint(&self) -> usize {
+        HtmlContext::AttributeValue.size_hint(self)
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl<T> ClassViewParts for Option<T>
+impl<T> ClassFragment for Option<T>
 where
-    T: ClassViewParts,
+    T: ClassFragment,
 {
     #[inline]
     fn is_present(&self) -> bool {
@@ -132,9 +128,14 @@ where
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn size_hint(&self) -> usize {
+        self.as_ref().map_or(0, T::size_hint)
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if let Some(value) = self {
-            value.into_view_parts(cx, parts);
+            value.fmt(cx, f);
         }
     }
 }
@@ -150,10 +151,10 @@ pub enum ClassBranch<A, B> {
     Else(B),
 }
 
-impl<A, B> ClassViewParts for ClassBranch<A, B>
+impl<A, B> ClassFragment for ClassBranch<A, B>
 where
-    A: ClassViewParts,
-    B: ClassViewParts,
+    A: ClassFragment,
+    B: ClassFragment,
 {
     #[inline]
     fn is_present(&self) -> bool {
@@ -164,10 +165,18 @@ where
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn size_hint(&self) -> usize {
         match self {
-            Self::Then(inner) => inner.into_view_parts(cx, parts),
-            Self::Else(inner) => inner.into_view_parts(cx, parts),
+            Self::Then(inner) => inner.size_hint(),
+            Self::Else(inner) => inner.size_hint(),
+        }
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        match self {
+            Self::Then(inner) => inner.fmt(cx, f),
+            Self::Else(inner) => inner.fmt(cx, f),
         }
     }
 }
@@ -176,15 +185,15 @@ where
 ///
 /// Absent entries are skipped without producing a separator.
 pub struct ClassWriter<'a, 'b> {
-    parts: &'b mut PartsWriter<'a>,
+    f: &'b mut Formatter<'a>,
     first: bool,
 }
 
 impl<'a, 'b> ClassWriter<'a, 'b> {
-    /// Creates a writer over `parts` with no entries written yet.
+    /// Creates a writer over `f` with no entries written yet.
     #[inline]
-    pub(crate) fn new(parts: &'b mut PartsWriter<'a>) -> Self {
-        Self { parts, first: true }
+    pub(crate) fn new(f: &'b mut Formatter<'a>) -> Self {
+        Self { f, first: true }
     }
 
     /// Appends an entry, separated from the previous entry by a single
@@ -193,12 +202,12 @@ impl<'a, 'b> ClassWriter<'a, 'b> {
     /// An absent entry (for example [`None`] or an empty string) is skipped
     /// entirely.
     #[inline]
-    pub fn entry(&mut self, cx: &Cx, value: impl ClassViewParts) -> &mut Self {
+    pub fn entry(&mut self, cx: &Cx, value: impl ClassFragment) -> &mut Self {
         if value.is_present() {
             if !self.first {
-                self.parts.push_promoted_str(&" ");
+                self.f.write_str_unescaped(" ");
             }
-            value.into_view_parts(cx, self.parts);
+            value.fmt(cx, self.f);
             self.first = false;
         }
         self
@@ -212,17 +221,27 @@ pub trait ClassEntries {
     /// Returns whether any entry contributes to the class list.
     fn any_present(&self) -> bool;
 
+    /// Returns roughly how many bytes the entries take when written,
+    /// separators included.
+    fn size_hint(&self) -> usize;
+
     /// Writes every entry through `writer`.
     fn write_entries(self, cx: &Cx, writer: &mut ClassWriter<'_, '_>);
 }
 
 impl<T> ClassEntries for T
 where
-    T: ClassViewParts,
+    T: ClassFragment,
 {
     #[inline]
     fn any_present(&self) -> bool {
         self.is_present()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        // The separator before the entry.
+        ClassFragment::size_hint(self) + 1
     }
 
     #[inline]
@@ -238,6 +257,11 @@ impl ClassEntries for () {
     }
 
     #[inline]
+    fn size_hint(&self) -> usize {
+        0
+    }
+
+    #[inline]
     fn write_entries(self, _cx: &Cx, _writer: &mut ClassWriter<'_, '_>) {}
 }
 
@@ -248,6 +272,11 @@ where
     #[inline]
     fn any_present(&self) -> bool {
         self.iter().any(ClassEntries::any_present)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.iter().map(ClassEntries::size_hint).sum()
     }
 
     #[inline]
@@ -265,6 +294,11 @@ where
     #[inline]
     fn any_present(&self) -> bool {
         self.iter().any(ClassEntries::any_present)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.iter().map(ClassEntries::size_hint).sum()
     }
 
     #[inline]
@@ -286,6 +320,13 @@ macro_rules! impl_tuple {
             fn any_present(&self) -> bool {
                 let ($($ty,)+) = self;
                 $($ty.any_present())||+
+            }
+
+            #[inline]
+            #[allow(non_snake_case)]
+            fn size_hint(&self) -> usize {
+                let ($($ty,)+) = self;
+                0 $(+ ClassEntries::size_hint($ty))+
             }
 
             #[inline]
@@ -332,7 +373,7 @@ impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12);
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Class<T>(pub T);
 
-impl<T> AttributeValueViewParts for Class<T>
+impl<T> AttributeValueFragment for Class<T>
 where
     T: ClassEntries,
 {
@@ -342,12 +383,17 @@ where
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.0.write_entries(cx, &mut ClassWriter::new(parts));
+    fn size_hint(&self) -> usize {
+        ClassEntries::size_hint(&self.0)
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        self.0.write_entries(cx, &mut ClassWriter::new(f));
     }
 }
 
-impl<T> ClassViewParts for Class<T>
+impl<T> ClassFragment for Class<T>
 where
     T: ClassEntries,
 {
@@ -357,11 +403,16 @@ where
     }
 
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn size_hint(&self) -> usize {
+        ClassEntries::size_hint(&self.0)
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         // The surrounding class list has already written any separator for
         // this entry, so the nested list starts fresh and only separates its
         // own entries.
-        self.0.write_entries(cx, &mut ClassWriter::new(parts));
+        self.0.write_entries(cx, &mut ClassWriter::new(f));
     }
 }
 
@@ -375,16 +426,17 @@ where
 ///
 /// const BUTTON: StaticClass = class!("btn btn-lg rounded");
 /// ```
-pub type StaticClass = Class<Unescaped<PromotedStr>>;
+pub type StaticClass = Class<Unescaped<&'static str>>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AttributeValue, Attributes, internal::Builder};
+    use crate::{AttributeValue, Attributes, Rendered};
 
     fn render(class: Class<impl ClassEntries>) -> String {
-        let cx = Cx::new();
-        Builder::build(&cx, |b| b.attribute_value(class)).render(&cx)
+        let mut out = Rendered::default();
+        Formatter::new(&mut out).attribute_value(&Cx::new(), class);
+        out.html
     }
 
     #[test]
@@ -392,6 +444,17 @@ mod tests {
         let class = Class(());
         assert!(!class.attribute_present());
         assert_eq!(render(class), "");
+    }
+
+    #[test]
+    fn the_size_hint_covers_the_entries_and_their_separators() {
+        let class = Class(("btn", Unescaped::new_unchecked("btn-lg"), Some("active")));
+        assert!(AttributeValueFragment::size_hint(&class) >= render(class).len());
+    }
+
+    #[test]
+    fn a_class_list_without_entries_takes_no_room() {
+        assert_eq!(AttributeValueFragment::size_hint(&Class(())), 0);
     }
 
     #[test]
@@ -497,46 +560,22 @@ mod tests {
     }
 
     #[test]
-    fn promoted_and_static_entries_render_with_separators() {
-        let class = Class((PromotedStr(&"btn"), StaticStr("btn-lg")));
-        assert_eq!(render(class), "btn btn-lg");
-    }
-
-    #[test]
-    fn empty_promoted_and_static_entries_are_skipped_without_a_separator() {
-        let class = Class((StaticStr("a"), PromotedStr(&""), StaticStr(""), "b"));
-        assert!(class.attribute_present());
-        assert_eq!(render(class), "a b");
-    }
-
-    #[test]
-    fn promoted_and_static_entries_are_escaped_for_the_attribute_value_position() {
-        let class = Class((PromotedStr(&"a\"b"), StaticStr("c\"d")));
-        assert_eq!(render(class), "a&quot;b c&quot;d");
-    }
-
-    #[test]
     fn unescaped_entries_render_verbatim() {
         let class = Class((
-            Unescaped::new_unchecked(PromotedStr(&"a&quot;b")),
-            Unescaped::new_unchecked(StaticStr("c&amp;d")),
+            Unescaped::new_unchecked("a&quot;b"),
+            Unescaped::new_unchecked("c&amp;d"),
         ));
         assert_eq!(render(class), "a&quot;b c&amp;d");
     }
 
     #[test]
     fn empty_unescaped_entries_are_skipped_without_a_separator() {
-        let class = Class((
-            "a",
-            Unescaped::new_unchecked(PromotedStr(&"")),
-            Unescaped::new_unchecked(StaticStr("")),
-            "b",
-        ));
+        let class = Class(("a", Unescaped::new_unchecked(""), "b"));
         assert_eq!(render(class), "a b");
     }
 
     #[test]
-    fn borrowed_cow_entries_render_without_reallocating() {
+    fn cow_entries_render_with_separators() {
         let class = Class((
             Cow::Borrowed("static"),
             Cow::<'static, str>::Owned("owned".to_owned()),

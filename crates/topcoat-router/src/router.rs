@@ -431,13 +431,13 @@ mod tests {
     };
 
     use http::{HeaderMap, StatusCode};
-    use topcoat::view::{DynViewPart, HtmlWriter, NodeViewParts, PartsWriter, emit, live, view};
+    use topcoat::view::{Formatter, NodeFragment, emit, live, view};
     use topcoat_core::{
         base_url::BaseUrl,
         context::{Cx, context, iter_context},
         error::Result,
     };
-    use topcoat_view::{BoxView, ViewExt, internal::MoveView};
+    use topcoat_view::{BoxView, ViewExt, internal::BlockView};
 
     use super::*;
     use crate::{
@@ -579,19 +579,13 @@ mod tests {
         view! { "page" }.boxed()
     }
 
-    /// A view part that panics when it renders, so the router's panic
+    /// A fragment that panics when it is written, so the router's panic
     /// handling during rendering is observable.
     #[derive(Debug, Clone)]
     struct Panicking;
 
-    impl NodeViewParts for Panicking {
-        fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-            parts.push_dyn(Box::new(self));
-        }
-    }
-
-    impl DynViewPart for Panicking {
-        fn render(&self, _cx: &Cx, _w: &mut HtmlWriter<'_, '_>) {
+    impl NodeFragment for Panicking {
+        fn fmt(self, _cx: &Cx, _f: &mut Formatter<'_>) {
             panic!("view rendering panicked");
         }
     }
@@ -796,13 +790,13 @@ mod tests {
     }
 
     fn render_rewriting_page(_cx: &Cx, _body: Body) -> BoxView<'static> {
-        Box::pin(MoveView::new(async move {
+        Box::pin(BlockView::new(async move {
             Err(rewrite("/x", Body::empty()).into())
         }))
     }
 
     fn layout_rewrites<'a>(_cx: &Cx, _slot: Slot<'a>) -> BoxView<'a> {
-        Box::pin(MoveView::new(async move {
+        Box::pin(BlockView::new(async move {
             Err(rewrite("/x", Body::empty()).into())
         }))
     }

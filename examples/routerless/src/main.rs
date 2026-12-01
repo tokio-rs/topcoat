@@ -44,8 +44,8 @@ async fn render(cx: &Cx) -> Result<String> {
         )
     };
 
-    // Resolve the non-live view, then render its content to an HTML string.
-    Ok(view.single().await?.render(cx))
+    // Resolve the non-live view and take its content as an HTML string.
+    Ok(view.single().await?.html)
 }
 
 #[component]

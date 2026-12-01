@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use topcoat_core::context::Cx;
 
 use crate::{
-    Attribute, AttributeCollector, AttributeKey, AttributeKeyViewParts, AttributeValue,
-    AttributeValueViewParts, AttributeViewParts, HtmlContext, PartsWriter,
+    Attribute, AttributeFragment, AttributeKey, AttributeKeyFragment, AttributeValue,
+    AttributeValueFragment, Formatter,
 };
 
 /// A runtime collection of HTML attributes with unique keys.
@@ -59,33 +59,23 @@ impl Attributes {
     /// Inserts or replaces an attribute.
     ///
     /// Returns the previous value if the key was present. If `v` reports
-    /// that its attribute should be omitted, stores
-    /// [`AttributeValue::Absent`]. This still replaces the previous value
-    /// and retains the key, but renders no attribute.
+    /// that its attribute should be omitted, stores an absent value. This
+    /// still replaces the previous value and retains the key, but renders no
+    /// attribute.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `k` writes a character that is not allowed in a name.
     #[inline]
+    #[track_caller]
     pub fn insert(
         &mut self,
         cx: &Cx,
-        k: impl AttributeKeyViewParts,
-        v: impl AttributeValueViewParts,
+        k: impl AttributeKeyFragment,
+        v: impl AttributeValueFragment,
     ) -> Option<AttributeValue> {
-        let mut collector = AttributeCollector::new();
-        k.into_view_parts(
-            cx,
-            &mut PartsWriter::collecting(&mut collector, cx, HtmlContext::AttributeKey),
-        );
-        let key = collector.finish(cx);
-        let value = if v.attribute_present() {
-            let mut collector = AttributeCollector::new();
-            v.into_view_parts(
-                cx,
-                &mut PartsWriter::collecting(&mut collector, cx, HtmlContext::AttributeValue),
-            );
-            collector.finish(cx)
-        } else {
-            AttributeValue::Absent
-        };
-        self.map.insert(key, value)
+        self.map
+            .insert(AttributeKey::capture(cx, k), AttributeValue::capture(cx, v))
     }
 
     /// Removes an attribute, returning its captured value if the key was
@@ -115,10 +105,16 @@ impl Attributes {
     }
 }
 
-impl AttributeViewParts for Attributes {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+impl AttributeFragment for Attributes {
+    fn size_hint(&self) -> usize {
+        self.iter()
+            .map(|(key, value)| Attribute::new(key, value).size_hint())
+            .sum()
+    }
+
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         for (key, value) in self {
-            Attribute::new(key, value).into_view_parts(cx, parts);
+            Attribute::new(key, value).fmt(cx, f);
         }
     }
 }
@@ -150,10 +146,12 @@ mod tests {
     use topcoat_core::context::Cx;
 
     use super::*;
-    use crate::internal::Builder;
+    use crate::Rendered;
 
     fn render(cx: &Cx, attrs: Attributes) -> String {
-        Builder::build(cx, |b| b.attributes(attrs)).render(cx)
+        let mut out = Rendered::default();
+        attrs.fmt(cx, &mut Formatter::new(&mut out));
+        out.html
     }
 
     #[test]

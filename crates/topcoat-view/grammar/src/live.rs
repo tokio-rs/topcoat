@@ -85,7 +85,7 @@ impl ToTokens for Emit {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let mut builder = ViewBuilder::new();
         self.view.nodes.lower(&mut builder);
-        let view = builder.finish().emit_emit();
+        let view = builder.finish().emit_borrowed();
 
         // The view borrows the context, so the binding has to outlive the
         // drive it is emitted for.
@@ -128,9 +128,16 @@ mod tests {
     }
 
     #[test]
-    fn an_emitted_view_is_self_contained() {
+    fn an_emitted_view_borrows_from_the_live_body() {
         let tokens = emit("<div></div>");
-        assert!(tokens.contains("ScopeView :: self_contained ("), "{tokens}");
+        assert!(
+            tokens.contains(
+                "LiveView :: drive (__region , :: topcoat_view :: internal :: BlockView :: new \
+                 (async {"
+            ),
+            "{tokens}"
+        );
+        assert!(!tokens.contains("async move"), "{tokens}");
     }
 
     #[test]

@@ -18,22 +18,15 @@ http = [
 [dependencies]
 topcoat-core.workspace = true
 
-futures-core.workspace = true
-futures-util.workspace = true
 http = { workspace = true, optional = true }
 memchr.workspace = true
 pin-project-lite.workspace = true
 siphasher.workspace = true
-smallvec.workspace = true
 
 [dev-dependencies]
 topcoat = { workspace = true, features = ["view"] }
 
-criterion = { workspace = true }
-
-[[bench]]
-name = "render"
-harness = false
+futures-util.workspace = true
 
 [lints]
 workspace = true
@@ -41,3 +34,6 @@ workspace = true
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[package.metadata.cargo-udeps.ignore]
+development = ["topcoat"]

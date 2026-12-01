@@ -1,5 +1,5 @@
 use topcoat_core::context::Cx;
-use topcoat_view::{Attribute, AttributeKeyViewParts, AttributeViewParts, PartsWriter, Unescaped};
+use topcoat_view::{Attribute, AttributeFragment, AttributeKeyFragment, Formatter, Unescaped};
 
 use crate::{Event, Expr};
 
@@ -23,16 +23,26 @@ where
     }
 }
 
-impl<K, F> AttributeViewParts for EventHandler<K, F>
+impl<K, F> AttributeFragment for EventHandler<K, F>
 where
-    K: AttributeKeyViewParts,
+    K: AttributeKeyFragment,
 {
+    fn size_hint(&self) -> usize {
+        /// The space before the key, `="` and the closing quote.
+        const AROUND: usize = 4;
+
+        "data-topcoat-on:".len()
+            + self.key.size_hint()
+            + topcoat_view::AttributeValueFragment::size_hint(&self.value.js)
+            + AROUND
+    }
+
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         Attribute::new(
             (Unescaped::new_unchecked("data-topcoat-on:"), self.key),
             self.value.js,
         )
-        .into_view_parts(cx, parts);
+        .fmt(cx, f);
     }
 }

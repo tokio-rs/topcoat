@@ -1,6 +1,5 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-mod buffer;
 mod child;
 mod component;
 mod css;
@@ -10,11 +9,11 @@ mod hoist;
 mod html;
 mod props;
 mod region;
-mod string;
+mod rendered;
 pub mod svg;
+mod unescaped;
 mod view;
 
-pub use buffer::*;
 pub use child::*;
 pub use component::*;
 pub use css::*;
@@ -24,7 +23,8 @@ pub use hoist::*;
 pub use html::*;
 pub use props::*;
 pub use region::*;
-pub use string::*;
+pub use rendered::*;
+pub use unescaped::*;
 pub use view::*;
 
 /// Macro helpers to shorten the generated source code.

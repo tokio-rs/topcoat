@@ -4,8 +4,7 @@ use topcoat::{
 };
 
 async fn r(v: impl View) -> String {
-    let cx = Cx::new();
-    v.single().await.unwrap().render(&cx)
+    v.single().await.unwrap().html
 }
 
 #[tokio::test]

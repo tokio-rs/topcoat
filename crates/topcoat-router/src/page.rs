@@ -1,10 +1,7 @@
 use std::{any::Any, borrow::Cow};
 
 use topcoat_core::context::{ContextMap, Cx};
-use topcoat_view::{
-    BoxView, Child,
-    internal::{MoveView, ScopeView},
-};
+use topcoat_view::{BoxView, Child, internal::BlockView};
 
 use crate::{
     Body, Handler, IntoPath, Methods, OwnedMethods, Path, RouteFuture, RouteId,
@@ -295,7 +292,8 @@ fn render<'a>(
 ) -> BoxView<'a> {
     let mut view = page.render(cx, body);
     for &layout in layouts.iter().rev() {
-        view = layout.render(cx, Slot::new(view));
+        // The view is boxed already, so the slot takes the box as it is.
+        view = layout.render(cx, Slot::from(view));
     }
     view
 }
@@ -309,22 +307,25 @@ fn render<'a>(
 /// a page.
 pub(crate) fn respond_with_page(cx: &Cx, body: Body) -> RouteFuture<'_> {
     // The response body outlives the handler, so the view owns a copy of the
-    // request context and reads its page from it. It drives itself in place
-    // as the outermost view of the build.
+    // request context and reads its page from it. The page and its layouts
+    // borrow that copy, so they are driven inside the body that owns it.
     let owned = cx.clone();
-    Box::pin(async move {
-        let view = MoveView::new(async move {
+    // The box is allocated before the future is built, so the future is
+    // written into it directly. `Box::pin` builds the future first and then
+    // copies all of it.
+    Box::into_pin(Box::write(Box::new_uninit(), async move {
+        let view = BlockView::new(async move {
             let handler = try_matched(&owned)
                 .and_then(|matched| matched.route)
                 .map(|route| route.handler);
             let Some(Handler::Page { page, layouts }) = handler else {
                 panic!("the request did not match a page");
             };
-            let view = render(page, layouts, &owned, body);
-            MoveView::drive(ScopeView::new(view)).await
+            let mut view = render(page, layouts, &owned, body);
+            BlockView::drive(view.as_mut()).await
         });
         view.async_into_response(cx).await
-    })
+    }))
 }
 
 #[cfg(test)]

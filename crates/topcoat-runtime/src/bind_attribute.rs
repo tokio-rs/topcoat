@@ -1,6 +1,6 @@
 use topcoat_core::context::Cx;
 use topcoat_view::{
-    Attribute, AttributeKeyViewParts, AttributeValueViewParts, AttributeViewParts, PartsWriter,
+    Attribute, AttributeFragment, AttributeKeyFragment, AttributeValueFragment, Formatter,
     Unescaped,
 };
 
@@ -19,13 +19,29 @@ impl<K, V> BindAttribute<K, V> {
     }
 }
 
-impl<K, V> AttributeViewParts for BindAttribute<K, V>
+impl<K, V> AttributeFragment for BindAttribute<K, V>
 where
-    K: AttributeKeyViewParts + Clone,
-    V: AttributeValueViewParts,
+    K: AttributeKeyFragment + Clone,
+    V: AttributeValueFragment,
 {
+    fn size_hint(&self) -> usize {
+        /// The space before a key, `="` and the closing quote.
+        const AROUND: usize = 4;
+
+        let key = self.key.size_hint();
+        let evaluated = if self.value.evaluated.attribute_present() {
+            key + self.value.evaluated.size_hint() + AROUND
+        } else {
+            0
+        };
+        if self.value.is_static {
+            return evaluated;
+        }
+        evaluated + "data-topcoat-bind:".len() + key + self.value.js.size_hint() + AROUND
+    }
+
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         let Expr {
             evaluated,
             js,
@@ -33,15 +49,15 @@ where
         } = self.value;
 
         if is_static {
-            Attribute::new(self.key, evaluated).into_view_parts(cx, parts);
+            Attribute::new(self.key, evaluated).fmt(cx, f);
             return;
         }
 
-        Attribute::new(self.key.clone(), evaluated).into_view_parts(cx, parts);
+        Attribute::new(self.key.clone(), evaluated).fmt(cx, f);
         Attribute::new(
             (Unescaped::new_unchecked("data-topcoat-bind:"), self.key),
             js,
         )
-        .into_view_parts(cx, parts);
+        .fmt(cx, f);
     }
 }

@@ -5,13 +5,13 @@ use topcoat::{
     context::{Cx, context},
     htmx::HxResponseTrigger,
     router::route,
-    view::{ViewExt, ViewHandle, view},
+    view::{Rendered, ViewExt, view},
 };
 
 use crate::Counter;
 
 #[route(POST)]
-pub(crate) async fn increment(cx: &Cx) -> Result<(HxResponseTrigger, ViewHandle)> {
+pub(crate) async fn increment(cx: &Cx) -> Result<(HxResponseTrigger, Rendered)> {
     let count = context::<Counter>(cx).0.fetch_add(1, Ordering::Relaxed) + 1;
     let fragment = view! { <span id="count">(count)</span> }.single().await?;
 

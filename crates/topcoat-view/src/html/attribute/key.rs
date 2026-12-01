@@ -1,13 +1,10 @@
-use std::{
-    borrow::Borrow,
-    hash::{Hash, Hasher},
-};
+use std::borrow::Borrow;
 
 use topcoat_core::context::Cx;
 
-use crate::{Captured, HtmlContext, PartsWriter, PromotedStr, StaticStr, Unescaped};
+use crate::{Formatter, Rendered, Unescaped};
 
-/// Converts a value used as an attribute key into view parts.
+/// A value that can be written as an attribute key.
 ///
 /// Implement this trait to use a type as a dynamic attribute name in
 /// [`view!`](https://docs.rs/topcoat/latest/topcoat/view/macro.view.html):
@@ -22,95 +19,114 @@ use crate::{Captured, HtmlContext, PartsWriter, PromotedStr, StaticStr, Unescape
 /// })
 /// # }
 /// ```
-pub trait AttributeKeyViewParts {
-    /// Appends this attribute key to the view being built.
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>);
+pub trait AttributeKeyFragment {
+    /// Returns roughly how many bytes this key takes when written.
+    ///
+    /// The room for the content is reserved from this number before the key
+    /// is written, so it is better too high than too low. The default suits
+    /// a short key.
+    #[inline]
+    fn size_hint(&self) -> usize {
+        32
+    }
+
+    /// Writes this attribute key.
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
-impl AttributeKeyViewParts for String {
+impl AttributeKeyFragment for String {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self);
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl AttributeKeyViewParts for &str {
+impl AttributeKeyFragment for &str {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_str(self);
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(self);
     }
 }
 
-impl AttributeKeyViewParts for PromotedStr {
+impl AttributeKeyFragment for Unescaped<String> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str(self.0);
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(&self.0);
     }
 }
 
-impl AttributeKeyViewParts for StaticStr {
+impl AttributeKeyFragment for Unescaped<&'static str> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str(self.0);
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(self.0);
     }
 }
 
-impl AttributeKeyViewParts for Unescaped<String> {
+impl AttributeKeyFragment for &String {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string_unescaped(self.0);
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        self.as_str().fmt(cx, f);
     }
 }
 
-impl AttributeKeyViewParts for Unescaped<&'static str> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0);
-    }
-}
-
-impl AttributeKeyViewParts for Unescaped<PromotedStr> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str_unescaped(self.0.0);
-    }
-}
-
-impl AttributeKeyViewParts for Unescaped<StaticStr> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0.0);
-    }
-}
-
-impl AttributeKeyViewParts for &String {
-    #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.as_str().into_view_parts(cx, parts);
-    }
-}
-
-impl<'b, T: ?Sized> AttributeKeyViewParts for &&'b T
+impl<'b, T: ?Sized> AttributeKeyFragment for &&'b T
 where
-    &'b T: AttributeKeyViewParts,
+    &'b T: AttributeKeyFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        (*self).into_view_parts(cx, parts);
+    fn size_hint(&self) -> usize {
+        (**self).size_hint()
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        (*self).fmt(cx, f);
     }
 }
 
 macro_rules! impl_tuple {
     ($($ty:ident),+) => {
-        impl<$($ty),+> AttributeKeyViewParts for ($($ty,)+)
+        impl<$($ty),+> AttributeKeyFragment for ($($ty,)+)
         where
-            $($ty: AttributeKeyViewParts,)+
+            $($ty: AttributeKeyFragment,)+
         {
             #[inline]
             #[allow(non_snake_case)]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+            fn size_hint(&self) -> usize {
                 let ($($ty,)+) = self;
-                $($ty.into_view_parts(cx, parts);)+
+                0 $(+ $ty.size_hint())+
+            }
+
+            #[inline]
+            #[allow(non_snake_case)]
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+                let ($($ty,)+) = self;
+                $($ty.fmt(cx, f);)+
             }
         }
     };
@@ -129,98 +145,30 @@ impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10);
 impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11);
 impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12);
 
-/// An attribute key captured from any [`AttributeKeyViewParts`] value.
+/// A captured attribute key.
 ///
-/// Keys retain their HTML context for validation when rendered. Equality
-/// and hashing use only the key's text.
-#[non_exhaustive]
-#[derive(Debug, Clone)]
-pub enum AttributeKey {
-    /// A static string held by reference.
-    PromotedStr {
-        value: &'static &'static str,
-        context: HtmlContext,
-    },
-    /// A static string.
-    StaticStr {
-        value: &'static str,
-        context: HtmlContext,
-    },
-    /// An owned string.
-    String { value: String, context: HtmlContext },
-}
+/// The key is checked when it is captured and written as is afterwards.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AttributeKey(String);
 
 impl AttributeKey {
+    /// Captures the text `key` writes as an attribute key.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `key` writes a character that is not allowed in a name.
+    #[track_caller]
+    pub(crate) fn capture(cx: &Cx, key: impl AttributeKeyFragment) -> Self {
+        let mut out = Rendered::default();
+        Formatter::new(&mut out).attribute_key(cx, key);
+        Self(out.html)
+    }
+
     /// Returns the key's text.
     #[inline]
     #[must_use]
     pub fn as_str(&self) -> &str {
-        match self {
-            Self::PromotedStr { value, .. } => value,
-            Self::StaticStr { value, .. } => value,
-            Self::String { value, .. } => value,
-        }
-    }
-
-    /// Writes the key into `parts` under the context it was captured with.
-    #[inline]
-    fn push_into(self, parts: &mut PartsWriter<'_>) {
-        match self {
-            Self::PromotedStr { value, context } => {
-                parts.in_context(context, |parts| {
-                    parts.push_promoted_str(value);
-                });
-            }
-            Self::StaticStr { value, context } => {
-                parts.in_context(context, |parts| {
-                    parts.push_static_str(value);
-                });
-            }
-            Self::String { value, context } => {
-                parts.in_context(context, |parts| {
-                    parts.push_string(value);
-                });
-            }
-        }
-    }
-
-    /// Writes the key into `parts` under the context it was captured with,
-    /// copying an owned string instead of moving it.
-    #[inline]
-    fn push_ref_into(&self, parts: &mut PartsWriter<'_>) {
-        match self {
-            Self::PromotedStr { value, context } => {
-                parts.in_context(*context, |parts| {
-                    parts.push_promoted_str(value);
-                });
-            }
-            Self::StaticStr { value, context } => {
-                parts.in_context(*context, |parts| {
-                    parts.push_static_str(value);
-                });
-            }
-            Self::String { value, context } => {
-                parts.in_context(*context, |parts| {
-                    parts.push_str(value);
-                });
-            }
-        }
-    }
-}
-
-impl PartialEq for AttributeKey {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
-    }
-}
-
-impl Eq for AttributeKey {}
-
-impl Hash for AttributeKey {
-    #[inline]
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state);
+        &self.0
     }
 }
 
@@ -231,42 +179,27 @@ impl Borrow<str> for AttributeKey {
     }
 }
 
-impl Captured for AttributeKey {
+impl AttributeKeyFragment for AttributeKey {
     #[inline]
-    fn empty() -> Self {
-        Self::StaticStr {
-            value: "",
-            context: HtmlContext::AttributeKey,
-        }
+    fn size_hint(&self) -> usize {
+        self.0.len()
     }
 
     #[inline]
-    fn promoted_str(value: &'static &'static str, context: HtmlContext) -> Self {
-        Self::PromotedStr { value, context }
-    }
-
-    #[inline]
-    fn static_str(value: &'static str, context: HtmlContext) -> Self {
-        Self::StaticStr { value, context }
-    }
-
-    #[inline]
-    fn string(value: String, context: HtmlContext) -> Self {
-        Self::String { value, context }
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        (&self).fmt(cx, f);
     }
 }
 
-impl AttributeKeyViewParts for AttributeKey {
+impl AttributeKeyFragment for &AttributeKey {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push_into(parts);
+    fn size_hint(&self) -> usize {
+        self.0.len()
     }
-}
 
-impl AttributeKeyViewParts for &AttributeKey {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.push_ref_into(parts);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(&self.0);
     }
 }
 
@@ -275,69 +208,48 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
-    use crate::{Attributes, internal::Builder};
 
-    /// Captures `key` the way [`Attributes::insert`] does.
-    fn capture(key: impl AttributeKeyViewParts) -> AttributeKey {
-        let cx = Cx::new();
-        let mut attrs = Attributes::new();
-        attrs.insert(&cx, key, true);
-        attrs.into_iter().next().unwrap().0
+    fn capture(key: impl AttributeKeyFragment) -> AttributeKey {
+        AttributeKey::capture(&Cx::new(), key)
     }
 
-    /// Writes a captured key in attribute key position and renders it.
-    fn render(key: &AttributeKey) -> String {
-        let cx = Cx::new();
-        Builder::build(&cx, |b| b.attribute_key(key)).render(&cx)
+    /// Returns what `key` writes in attribute key position.
+    fn written(key: &AttributeKey) -> String {
+        let mut out = Rendered::default();
+        Formatter::new(&mut out).attribute_key(&Cx::new(), key);
+        out.html
     }
 
     #[test]
-    fn a_single_promoted_string_is_kept_as_is() {
-        let key = capture(PromotedStr(&"data-x"));
-        assert!(matches!(
-            key,
-            AttributeKey::PromotedStr {
-                context: HtmlContext::AttributeKey,
-                ..
-            }
-        ));
-        assert_eq!(key.as_str(), "data-x");
-        assert_eq!(render(&key), "data-x");
-    }
-
-    #[test]
-    fn a_single_borrowed_string_is_owned() {
+    fn a_key_keeps_its_text() {
         let key = capture("data-x");
-        assert!(matches!(key, AttributeKey::String { .. }));
         assert_eq!(key.as_str(), "data-x");
+        assert_eq!(written(&key), "data-x");
     }
 
     #[test]
-    fn multiple_parts_are_rendered() {
-        let key = capture(("data-", "x"));
-        assert!(matches!(
-            key,
-            AttributeKey::String {
-                context: HtmlContext::Unescaped,
-                ..
-            }
-        ));
+    fn multiple_parts_are_joined() {
+        let key = capture(("data-", String::from("x")));
         assert_eq!(key.as_str(), "data-x");
-        assert_eq!(render(&key), "data-x");
     }
 
     #[test]
     #[should_panic(expected = "invalid attribute key")]
-    fn an_invalid_key_panics_when_rendered() {
-        render(&capture("on click"));
+    fn an_invalid_key_panics_when_captured() {
+        capture("on click");
     }
 
     #[test]
-    fn keys_compare_and_hash_by_text() {
-        let promoted = capture(PromotedStr(&"class"));
-        let owned = capture(String::from("class"));
-        assert_eq!(promoted, owned);
-        let keys: HashSet<AttributeKey> = [promoted, owned].into_iter().collect();
+    fn a_captured_key_is_not_checked_again() {
+        let key = capture(Unescaped::new_unchecked("on click"));
+        assert_eq!(written(&key), "on click");
+    }
+
+    #[test]
+    fn keys_are_looked_up_by_text() {
+        let keys: HashSet<AttributeKey> = [capture("class"), capture(("cl", "ass"))]
+            .into_iter()
+            .collect();
         assert_eq!(keys.len(), 1);
         assert!(keys.contains("class"));
     }

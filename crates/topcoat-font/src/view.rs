@@ -1,23 +1,18 @@
 use topcoat_core::context::{Cx, context};
-use topcoat_view::{AttributeValueViewParts, DynViewPart, HtmlWriter, PartsWriter};
+use topcoat_view::{AttributeValueFragment, Formatter};
 
 use crate::{Font, FontResolver};
 
-impl DynViewPart for Font {
-    #[track_caller]
-    fn render(&self, cx: &Cx, w: &mut HtmlWriter<'_, '_>) {
-        let _ = context::<FontResolver>(cx).resolve(*self, w);
-    }
-}
-
-impl AttributeValueViewParts for Font {
+impl AttributeValueFragment for Font {
     #[inline]
     fn attribute_present(&self) -> bool {
         true
     }
 
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_dyn(Box::new(self));
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        let mut url = String::new();
+        let _ = context::<FontResolver>(cx).resolve(self, &mut url);
+        f.write_str(&url);
     }
 }

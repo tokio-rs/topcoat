@@ -5,7 +5,7 @@ use topcoat::{
     Result,
     context::Cx,
     router::{content::Form, href, page, route},
-    view::{View, ViewExt, ViewHandle,{% if ui %} attributes,{% endif %} component, view},
+    view::{Rendered, View, ViewExt,{% if ui %} attributes,{% endif %} component, view},
 };
 
 {% if ui -%}
@@ -116,7 +116,7 @@ pub struct NewTodo {
 }
 
 #[route{{ paths.route("POST", "/todos") }}]
-pub async fn create(cx: &Cx, Form(new_todo): Form<NewTodo>) -> Result<ViewHandle> {
+pub async fn create(cx: &Cx, Form(new_todo): Form<NewTodo>) -> Result<Rendered> {
     let title = new_todo.title.trim();
     if !title.is_empty() {
         Todo::add(cx, title).await?;

@@ -1,30 +1,33 @@
-//! Hoisted parts render before the enclosing view's next content.
+//! Hoisted parts are written before the enclosing view's next content.
 //!
-//! Call [`hoist`] while rendering to collect a part. The enclosing
-//! [`HoistView`] places collected parts before its initial content or
-//! next replacement, in the order they were collected.
+//! Call [`Hoist::write`] while a view is polled to collect a part. The
+//! enclosing [`HoistView`] writes the collected parts before its first
+//! content or next replacement, in the order they were collected.
 //!
 //! Each part belongs to the innermost active collection. Collections are
 //! active only during their view's polls, so interleaved views do not
 //! collect each other's parts.
 
 use std::{
-    cell::Cell,
+    cell::RefCell,
     collections::HashSet,
-    hash::Hash,
-    marker::PhantomData,
+    hash::{BuildHasherDefault, Hash, Hasher},
+    mem,
     pin::Pin,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
 
 use pin_project_lite::pin_project;
 use siphasher::sip128::{Hasher128, SipHasher13};
 use topcoat_core::error::Result;
 
-use crate::{PartsWriter, View, ViewBuffer, ViewBufferScope, ViewFirst, ViewHandle, ViewSwap};
+use crate::{First, Formatter, Rendered, Swap, View};
 
-/// A hoisted part, pushed through the writer of the content it lands in.
-type HoistedPart = Box<dyn FnOnce(&mut PartsWriter<'_>) + Send>;
+thread_local! {
+    /// The collection of the view being polled on the current thread, if
+    /// any.
+    static COLLECTING: RefCell<Option<Hoist>> = const { RefCell::new(None) };
+}
 
 /// The key of a part hoisted at most once per content.
 ///
@@ -42,190 +45,195 @@ impl HoistKey {
     }
 }
 
-/// The parts hoisted into one piece of content, with the keys of those
-/// hoisted at most once.
-#[derive(Default)]
-struct Hoisted {
-    parts: Vec<HoistedPart>,
-    keys: HashSet<HoistKey>,
-}
+/// Passes the bits of a [`HoistKey`] through as its hash.
+///
+/// A key is already a high quality hash, so hashing it again only adds
+/// work.
+#[derive(Debug, Default)]
+struct HoistKeyHasher(u64);
 
-impl Hoisted {
-    /// Takes the parts collected so far, leaving the collection empty.
-    fn take(&mut self) -> Vec<HoistedPart> {
-        self.keys.clear();
-        std::mem::take(&mut self.parts)
+impl Hasher for HoistKeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(byte);
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn write_u128(&mut self, n: u128) {
+        // Half of the bits of a key are enough to tell keys apart.
+        self.0 = n as u64;
     }
 }
 
-thread_local! {
-    /// The parts hoisted so far into the view polling on the current
-    /// thread, if one is collecting.
-    static CURRENT: Cell<Option<Hoisted>> = const { Cell::new(None) };
+/// The parts hoisted into one piece of content.
+#[derive(Debug)]
+pub struct Hoist {
+    /// Allocated when the first part is hoisted.
+    collected: Option<Box<Collected>>,
 }
 
-/// Hoists a part into the content of the enclosing view.
-///
-/// `build` receives a writer for node content. Use its methods to select
-/// the appropriate HTML context. The part renders before the enclosing
-/// [`HoistView`]'s next content, in the order parts were hoisted.
-///
-/// # Panics
-///
-/// Panics if no view is collecting hoisted parts. Spawned tasks do not
-/// inherit the collection.
-#[track_caller]
-pub fn hoist(build: impl FnOnce(&mut PartsWriter<'_>) + Send + 'static) {
-    with_collecting(|hoisted| hoisted.parts.push(Box::new(build)));
-}
+impl Hoist {
+    /// Creates an empty collection.
+    const fn new() -> Self {
+        Self { collected: None }
+    }
 
-/// Hoists a part into the content of the enclosing view unless a part with
-/// the same key was already hoisted into that content.
-///
-/// Use this when repeated parts have the same meaning. Each replacement
-/// starts a fresh collection, so the same key may appear in a later update.
-/// `build` runs only for a part that is kept. Otherwise, [`hoist`]'s rules apply.
-///
-/// # Panics
-///
-/// Panics if no view is collecting hoisted parts, like [`hoist`].
-#[track_caller]
-pub fn hoist_once(key: HoistKey, build: impl FnOnce(&mut PartsWriter<'_>) + Send + 'static) {
-    with_collecting(|hoisted| {
-        if hoisted.keys.insert(key) {
-            hoisted.parts.push(Box::new(build));
-        }
-    });
-}
+    /// Hoists the part `build` writes into the content of the enclosing
+    /// view.
+    ///
+    /// The part is written before the enclosing view's next content, in the
+    /// order parts were hoisted.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no view is collecting hoisted parts. Spawned tasks do not
+    /// inherit the collection.
+    #[track_caller]
+    pub fn write(build: impl FnOnce(&mut Formatter<'_>)) {
+        Self::current(|collected| build(&mut Formatter::new(&mut collected.out)));
+    }
 
-/// Runs `f` on the collection of the view polling on the current thread.
-#[track_caller]
-fn with_collecting(f: impl FnOnce(&mut Hoisted)) {
-    let mut collected = CURRENT.take();
-    let Some(hoisted) = &mut collected else {
-        panic!(
-            "no view is collecting hoisted parts: `hoist` must be called while a page, layout, \
-             component, or shard body runs"
-        );
-    };
-    f(hoisted);
-    CURRENT.set(collected);
-}
+    /// Hoists the part `build` writes into the content of the enclosing
+    /// view, unless a part with the same key was already hoisted into that
+    /// content.
+    ///
+    /// Use this when repeated parts have the same meaning. Each replacement
+    /// starts a fresh collection, so the same key may appear in a later
+    /// update. `build` runs only for a part that is kept.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no view is collecting hoisted parts. Spawned tasks do not
+    /// inherit the collection.
+    #[track_caller]
+    pub fn write_once(key: HoistKey, build: impl FnOnce(&mut Formatter<'_>)) {
+        Self::current(|collected| {
+            if collected.keys.insert(key) {
+                build(&mut Formatter::new(&mut collected.out));
+            }
+        });
+    }
 
-/// Makes `slot` the collection receiving hoisted parts for exactly the
-/// duration of a synchronous region.
-///
-/// Creating the guard moves the collection into the thread local, and
-/// dropping it moves the collection back into `slot`, also when the region
-/// panics. A collection installed before is restored at the same time.
-#[must_use = "the collection is uninstalled when the guard drops"]
-struct HoistGuard<'a> {
-    slot: &'a mut Hoisted,
-    prev: Option<Hoisted>,
-    /// The guard restores a thread local, so it must stay on the thread it
-    /// was created on.
-    _not_send: PhantomData<*const ()>,
-}
+    /// Runs `f` on what the view polled on the current thread collected.
+    #[track_caller]
+    fn current(f: impl FnOnce(&mut Collected)) {
+        COLLECTING.with(|collecting| {
+            let Ok(mut collecting) = collecting.try_borrow_mut() else {
+                panic!("hoisted a part while another part is being written");
+            };
+            let Some(hoist) = collecting.as_mut() else {
+                panic!(
+                    "no view is collecting hoisted parts: parts can only be hoisted while a \
+                     page, layout, component, or shard body runs"
+                );
+            };
+            f(hoist.collected.get_or_insert_default());
+        });
+    }
 
-impl<'a> HoistGuard<'a> {
-    fn install(slot: &'a mut Hoisted) -> Self {
-        let prev = CURRENT.replace(Some(std::mem::take(slot)));
-        Self {
-            slot,
-            prev,
-            _not_send: PhantomData,
+    /// Runs `f` and adds the parts hoisted meanwhile to this collection.
+    fn collecting<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        let restore = RestoreCollecting {
+            outer: COLLECTING.replace(Some(mem::replace(self, Self::new()))),
+        };
+        let result = f();
+        *self = COLLECTING
+            .take()
+            .expect("the collection stays in place while it collects");
+        drop(restore);
+        result
+    }
+
+    /// Returns the bytes the collected parts take.
+    fn len(&self) -> usize {
+        self.collected
+            .as_ref()
+            .map_or(0, |collected| collected.out.html.len())
+    }
+
+    /// Writes the collected parts, leaving the collection empty.
+    fn flush(&mut self) {
+        if let Some(collected) = self.collected.take() {
+            Rendered::write(|f| f.write_rendered(collected.out));
         }
     }
 }
 
-impl Drop for HoistGuard<'_> {
+/// What a [`Hoist`] collected.
+#[derive(Debug, Default)]
+struct Collected {
+    /// The parts, in the order they were hoisted.
+    out: Rendered,
+    /// The keys of the parts hoisted at most once.
+    keys: HashSet<HoistKey, BuildHasherDefault<HoistKeyHasher>>,
+}
+
+/// Puts the collection of the outer view back in place on drop, also when
+/// the polled view panics.
+struct RestoreCollecting {
+    outer: Option<Hoist>,
+}
+
+impl Drop for RestoreCollecting {
     fn drop(&mut self) {
-        *self.slot = CURRENT.replace(self.prev.take()).unwrap_or_default();
+        COLLECTING.set(self.outer.take());
     }
 }
 
 pin_project! {
-    /// Collects the parts hoisted while a view polls and prepends them to
-    /// the content it resolves.
+    /// Collects the parts hoisted while a view is polled and writes them
+    /// before the view's next content.
     ///
-    /// Calls to [`hoist`] during a poll add parts to this view's collection.
-    /// They render before the next initial content or replacement.
-    /// A nested `HoistView` collects its own parts while it is being polled.
+    /// A nested `HoistView` collects its own parts while it is polled.
     pub struct HoistView<V> {
         #[pin]
         view: V,
-        hoisted: Hoisted,
+        hoist: Hoist,
     }
 }
 
 impl<V: View> HoistView<V> {
-    /// Wraps `view` to collect the parts hoisted while it polls.
+    /// Wraps `view` to collect the parts hoisted while it is polled.
     pub fn new(view: V) -> Self {
         Self {
             view,
-            hoisted: Hoisted::default(),
+            hoist: Hoist::new(),
         }
     }
 }
 
 impl<V: View> View for HoistView<V> {
-    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<ViewFirst>> {
+    fn poll_first(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         let this = self.project();
-        let poll = {
-            let _guard = HoistGuard::install(this.hoisted);
-            this.view.poll_first(cx)
-        };
-        match poll {
-            Poll::Ready(Ok(ViewFirst { content, live })) => Poll::Ready(Ok(ViewFirst {
-                content: prepend(this.hoisted, content),
-                live,
-            })),
-            poll => poll,
-        }
+        let mut first = ready!(this.hoist.collecting(|| this.view.poll_first(cx)))?;
+        first.size_hint += this.hoist.len();
+        Poll::Ready(Ok(first))
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<ViewSwap>>> {
+    fn fmt_first(self: Pin<&mut Self>) {
         let this = self.project();
-        let poll = {
-            let _guard = HoistGuard::install(this.hoisted);
-            this.view.poll_swap(cx)
-        };
-        match poll {
-            Poll::Ready(Ok(Some(ViewSwap {
-                region,
-                replacement,
-            }))) => Poll::Ready(Ok(Some(ViewSwap {
-                region,
-                replacement: prepend(this.hoisted, replacement),
-            }))),
-            poll => poll,
-        }
+        this.hoist.flush();
+        this.view.fmt_first();
     }
-}
 
-/// Splices the parts collected so far ahead of `content`, leaving the
-/// collection empty.
-///
-/// Content with nothing hoisted passes through untouched, so a view that
-/// never hoists costs no block in the buffer. Inside a running build the
-/// block joins that build's buffer; outside one, as when a swap resolves
-/// after the first content was sealed, the block is self-contained.
-fn prepend(hoisted: &mut Hoisted, content: ViewHandle) -> ViewHandle {
-    if hoisted.parts.is_empty() {
-        return content;
-    }
-    let parts = hoisted.take();
-    let build = |writer: &mut PartsWriter<'_>| {
-        for part in parts {
-            part(writer);
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
+        let this = self.project();
+        let mut swap = ready!(this.hoist.collecting(|| this.view.poll_swap(cx)))?;
+        if let Some(swap) = &mut swap {
+            swap.size_hint += this.hoist.len();
         }
-        writer.push_view_handle(content);
-    };
-    if ViewBufferScope::is_active() {
-        ViewBufferScope::with(|buffer| buffer.block(build))
-    } else {
-        let mut buffer = ViewBuffer::new();
-        buffer.block(build).seal(buffer)
+        Poll::Ready(Ok(swap))
+    }
+
+    fn fmt_swap(self: Pin<&mut Self>) {
+        let this = self.project();
+        this.hoist.flush();
+        this.view.fmt_swap();
     }
 }
 
@@ -237,28 +245,25 @@ mod tests {
         task::Waker,
     };
 
-    use topcoat_core::{
-        context::Cx,
-        identity::{Identity, SiteKey},
-    };
+    use topcoat_core::identity::{Identity, SiteKey};
 
     use super::*;
-    use crate::{RegionId, internal::ScopeView};
+    use crate::{Liveness, RegionId};
 
     /// Hoists a comment carrying `text`.
-    fn hoist_comment(text: &'static str) {
-        hoist(move |writer| {
-            writer.push_comment(|comment| {
-                comment.push_static_str(text);
-            });
-        });
+    fn hoist_comment(text: &str) {
+        Hoist::write(|f| f.write_comment(|f| f.write_str(text)));
     }
 
-    /// A view that hoists on every poll and resolves static content, then
-    /// one swap.
+    fn region() -> RegionId {
+        RegionId::new(Identity::ROOT, SiteKey::new(file!(), line!(), column!(), 0))
+    }
+
+    /// A view that hoists on every poll, then has live content and one
+    /// replacement.
     ///
-    /// The first poll of each method is pending, so a test can interleave
-    /// two of them across a yield point; the second resolves.
+    /// The first poll for the first content is pending, so a test can
+    /// interleave two probes.
     struct Probe {
         name: &'static str,
         polled_first: bool,
@@ -276,81 +281,79 @@ mod tests {
     }
 
     impl View for Probe {
-        fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<ViewFirst>> {
+        fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
             hoist_comment(self.name);
-            if std::mem::replace(&mut self.polled_first, true) {
-                Poll::Ready(Ok(ViewFirst {
-                    content: ViewBufferScope::with(|buffer| {
-                        buffer.block(|writer| {
-                            writer.push_static_str("content");
-                        })
-                    }),
-                    live: true,
+            if mem::replace(&mut self.polled_first, true) {
+                Poll::Ready(Ok(First {
+                    liveness: Liveness::Live,
+                    size_hint: "content".len(),
                 }))
             } else {
                 Poll::Pending
             }
         }
 
+        fn fmt_first(self: Pin<&mut Self>) {
+            Rendered::write(|f| f.write_str("content"));
+        }
+
         fn poll_swap(
             mut self: Pin<&mut Self>,
             _cx: &mut Context<'_>,
-        ) -> Poll<Result<Option<ViewSwap>>> {
-            if std::mem::replace(&mut self.polled_swap, true) {
+        ) -> Poll<Result<Option<Swap>>> {
+            if mem::replace(&mut self.polled_swap, true) {
                 return Poll::Ready(Ok(None));
             }
             hoist_comment("swap");
-            // A swap resolves after the first content was sealed, with no
-            // build running, so its replacement is self-contained.
-            Poll::Ready(Ok(Some(ViewSwap {
-                region: RegionId::new(Identity::ROOT, SiteKey::new(file!(), line!(), column!(), 0)),
-                replacement: ViewBuffer::build(|writer| {
-                    writer.push_static_str("replacement");
-                }),
+            Poll::Ready(Ok(Some(Swap {
+                region: region(),
+                size_hint: "replacement".len(),
             })))
         }
-    }
 
-    /// Drives `view` to its first content and renders it.
-    fn render_first(view: impl View) -> String {
-        let mut view = pin!(ScopeView::new(view));
-        let mut cx = Context::from_waker(Waker::noop());
-        loop {
-            if let Poll::Ready(first) = view.as_mut().poll_first(&mut cx) {
-                return first.unwrap().content.render(&Cx::new());
-            }
+        fn fmt_swap(self: Pin<&mut Self>) {
+            Rendered::write(|f| f.write_str("replacement"));
         }
     }
 
-    #[test]
-    fn hoisting_outside_a_collecting_view_panics() {
-        let panic = catch_unwind(|| hoist_comment("x")).unwrap_err();
-        let message = panic.downcast::<&str>().expect("panics with a message");
-        assert!(message.contains("no view is collecting hoisted parts"));
-    }
-
-    #[test]
-    fn hoisted_parts_render_ahead_of_the_first_content() {
-        let html = render_first(HoistView::new(Probe::new("a")));
-        // The probe hoists once per poll and resolves on its second poll.
-        assert_eq!(html, "<!--a--><!--a-->content");
-    }
-
-    #[test]
-    fn hoisted_parts_render_ahead_of_the_next_swap() {
-        let mut view = pin!(ScopeView::self_contained(|| HoistView::new(Probe::new(
-            "a"
-        ))));
+    /// Polls `view` until its first content is ready.
+    fn ready(mut view: Pin<&mut impl View>) {
         let mut cx = Context::from_waker(Waker::noop());
         while view.as_mut().poll_first(&mut cx).is_pending() {}
+    }
 
-        let Poll::Ready(Ok(Some(swap))) = view.as_mut().poll_swap(&mut cx) else {
-            panic!("expected a swap");
-        };
-        assert_eq!(
-            swap.replacement.render(&Cx::new()),
-            "<!--swap-->replacement"
-        );
+    /// Returns the first content of a ready `view`.
+    fn first(mut view: Pin<&mut impl View>) -> String {
+        Rendered::capture(|| view.as_mut().fmt_first()).html
+    }
+
+    #[test]
+    #[should_panic(expected = "collecting")]
+    fn hoisting_outside_a_collecting_view_panics() {
+        hoist_comment("x");
+    }
+
+    #[test]
+    fn hoisted_parts_are_written_ahead_of_the_first_content() {
+        let mut view = pin!(HoistView::new(Probe::new("a")));
+        ready(view.as_mut());
+        // The probe hoists once per poll and is ready on its second poll.
+        assert_eq!(first(view.as_mut()), "<!--a--><!--a-->content");
+    }
+
+    #[test]
+    fn hoisted_parts_are_written_ahead_of_the_next_replacement() {
+        let mut view = pin!(HoistView::new(Probe::new("a")));
+        let mut cx = Context::from_waker(Waker::noop());
+        ready(view.as_mut());
+        first(view.as_mut());
+
+        assert!(matches!(
+            view.as_mut().poll_swap(&mut cx),
+            Poll::Ready(Ok(Some(_)))
+        ));
+        let replacement = Rendered::capture(|| view.as_mut().fmt_swap());
+        assert_eq!(replacement.html, "<!--swap-->replacement");
         assert!(matches!(
             view.as_mut().poll_swap(&mut cx),
             Poll::Ready(Ok(None))
@@ -358,50 +361,36 @@ mod tests {
     }
 
     #[test]
-    fn a_view_that_hoists_nothing_passes_its_content_through() {
-        struct Plain;
+    fn the_size_hints_cover_the_hoisted_parts() {
+        let mut view = pin!(HoistView::new(Probe::new("a")));
+        let mut cx = Context::from_waker(Waker::noop());
 
-        impl View for Plain {
-            fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<ViewFirst>> {
-                Poll::Ready(Ok(ViewFirst {
-                    content: ViewHandle::empty(),
-                    live: false,
-                }))
-            }
+        assert!(view.as_mut().poll_first(&mut cx).is_pending());
+        let Poll::Ready(Ok(first_hint)) = view.as_mut().poll_first(&mut cx) else {
+            panic!("expected the first content to be ready");
+        };
+        assert_eq!(first_hint.size_hint, first(view.as_mut()).len());
 
-            fn poll_swap(
-                self: Pin<&mut Self>,
-                _cx: &mut Context<'_>,
-            ) -> Poll<Result<Option<ViewSwap>>> {
-                Poll::Ready(Ok(None))
-            }
-        }
-
-        assert_eq!(render_first(HoistView::new(Plain)), "");
+        let Poll::Ready(Ok(Some(swap))) = view.as_mut().poll_swap(&mut cx) else {
+            panic!("expected a replacement to be ready");
+        };
+        let replacement = Rendered::capture(|| view.as_mut().fmt_swap());
+        assert_eq!(swap.size_hint, replacement.html.len());
     }
 
     #[test]
     fn interleaved_siblings_each_collect_their_own_parts() {
-        let mut first = pin!(ScopeView::self_contained(|| HoistView::new(Probe::new(
-            "a"
-        ))));
-        let mut second = pin!(ScopeView::self_contained(|| HoistView::new(Probe::new(
-            "b"
-        ))));
+        let mut a = pin!(HoistView::new(Probe::new("a")));
+        let mut b = pin!(HoistView::new(Probe::new("b")));
         let mut cx = Context::from_waker(Waker::noop());
 
-        // Interleave the two views across their pending polls.
-        assert!(first.as_mut().poll_first(&mut cx).is_pending());
-        assert!(second.as_mut().poll_first(&mut cx).is_pending());
-        let Poll::Ready(Ok(first)) = first.as_mut().poll_first(&mut cx) else {
-            panic!("expected content");
-        };
-        let Poll::Ready(Ok(second)) = second.as_mut().poll_first(&mut cx) else {
-            panic!("expected content");
-        };
+        assert!(a.as_mut().poll_first(&mut cx).is_pending());
+        assert!(b.as_mut().poll_first(&mut cx).is_pending());
+        assert!(a.as_mut().poll_first(&mut cx).is_ready());
+        assert!(b.as_mut().poll_first(&mut cx).is_ready());
 
-        assert_eq!(first.content.render(&Cx::new()), "<!--a--><!--a-->content");
-        assert_eq!(second.content.render(&Cx::new()), "<!--b--><!--b-->content");
+        assert_eq!(first(a.as_mut()), "<!--a--><!--a-->content");
+        assert_eq!(first(b.as_mut()), "<!--b--><!--b-->content");
     }
 
     #[test]
@@ -412,152 +401,151 @@ mod tests {
         }
 
         impl<V: View> View for Outer<V> {
-            fn poll_first(
-                mut self: Pin<&mut Self>,
-                cx: &mut Context<'_>,
-            ) -> Poll<Result<ViewFirst>> {
+            fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
                 hoist_comment("outer");
-                let inner = std::task::ready!(self.inner.as_mut().poll_first(cx))?;
+                let inner = ready!(self.inner.as_mut().poll_first(cx))?;
                 hoist_comment("outer again");
-                Poll::Ready(Ok(ViewFirst {
-                    content: ViewBufferScope::with(|buffer| {
-                        buffer.block(|writer| {
-                            writer.push_static_str("[");
-                            writer.push_view_handle(inner.content);
-                            writer.push_static_str("]");
-                        })
-                    }),
-                    live: false,
+                Poll::Ready(Ok(First {
+                    liveness: Liveness::Static,
+                    size_hint: inner.size_hint + "[]".len(),
                 }))
+            }
+
+            fn fmt_first(mut self: Pin<&mut Self>) {
+                Rendered::write(|f| f.write_str("["));
+                self.inner.as_mut().fmt_first();
+                Rendered::write(|f| f.write_str("]"));
             }
 
             fn poll_swap(
                 self: Pin<&mut Self>,
                 _cx: &mut Context<'_>,
-            ) -> Poll<Result<Option<ViewSwap>>> {
+            ) -> Poll<Result<Option<Swap>>> {
                 Poll::Ready(Ok(None))
             }
+
+            fn fmt_swap(self: Pin<&mut Self>) {}
         }
 
-        let html = render_first(HoistView::new(Outer {
+        let mut view = pin!(HoistView::new(Outer {
             inner: Box::pin(HoistView::new(Probe::new("inner"))),
         }));
+        ready(view.as_mut());
         // The outer view hoists on both of its polls and the inner view on
-        // both of its own; each lands in its own content.
+        // both of its own. Each part lands in the content of its own view.
         assert_eq!(
-            html,
+            first(view.as_mut()),
             "<!--outer--><!--outer--><!--outer again-->[<!--inner--><!--inner-->content]"
         );
     }
 
     #[test]
-    fn the_collection_is_restored_when_a_poll_panics() {
-        struct Boom;
+    fn a_view_that_panics_leaves_the_outer_collection_in_place() {
+        /// Panics when polled.
+        struct Panics;
 
-        impl View for Boom {
-            fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<ViewFirst>> {
-                hoist_comment("lost");
-                panic!("boom")
+        impl View for Panics {
+            fn poll_first(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
+                panic!("boom");
             }
+
+            fn fmt_first(self: Pin<&mut Self>) {}
 
             fn poll_swap(
                 self: Pin<&mut Self>,
                 _cx: &mut Context<'_>,
-            ) -> Poll<Result<Option<ViewSwap>>> {
-                panic!("boom")
+            ) -> Poll<Result<Option<Swap>>> {
+                Poll::Ready(Ok(None))
             }
+
+            fn fmt_swap(self: Pin<&mut Self>) {}
         }
 
-        let mut view = pin!(HoistView::new(Boom));
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            let mut cx = Context::from_waker(Waker::noop());
-            let _ = view.as_mut().poll_first(&mut cx);
-        }));
-        assert!(result.is_err());
-        // Nothing is collecting any more, so hoisting panics again rather
-        // than landing in the abandoned view's collection.
-        assert!(catch_unwind(|| hoist_comment("x")).is_err());
-        assert_eq!(view.hoisted.parts.len(), 1);
-    }
+        let mut outer = Hoist::new();
+        outer.collecting(|| {
+            let panicked = catch_unwind(AssertUnwindSafe(|| {
+                ready(pin!(HoistView::new(Panics)).as_mut());
+            }));
+            assert!(panicked.is_err());
+            hoist_comment("outer");
+        });
 
-    /// A view that hoists the comments `a` and `b` once each under their
-    /// own keys, twice over, on every poll, then resolves static content
-    /// and one swap.
-    struct OnceProbe {
-        resolved_first: bool,
-        resolved_swap: bool,
-    }
-
-    impl OnceProbe {
-        fn hoist_twice() {
-            for text in ["a", "b", "a", "b"] {
-                hoist_once(HoistKey::new(("comment", text)), move |writer| {
-                    writer.push_comment(|comment| {
-                        comment.push_static_str(text);
-                    });
-                });
-            }
-        }
-    }
-
-    impl View for OnceProbe {
-        fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<ViewFirst>> {
-            Self::hoist_twice();
-            if std::mem::replace(&mut self.resolved_first, true) {
-                Poll::Ready(Ok(ViewFirst {
-                    content: ViewBufferScope::with(|buffer| {
-                        buffer.block(|writer| {
-                            writer.push_static_str("content");
-                        })
-                    }),
-                    live: true,
-                }))
-            } else {
-                Poll::Pending
-            }
-        }
-
-        fn poll_swap(
-            mut self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<Option<ViewSwap>>> {
-            if std::mem::replace(&mut self.resolved_swap, true) {
-                return Poll::Ready(Ok(None));
-            }
-            Self::hoist_twice();
-            Poll::Ready(Ok(Some(ViewSwap {
-                region: RegionId::new(Identity::ROOT, SiteKey::new(file!(), line!(), column!(), 0)),
-                replacement: ViewBuffer::build(|writer| {
-                    writer.push_static_str("replacement");
-                }),
-            })))
-        }
+        let out = Rendered::capture(|| outer.flush());
+        assert_eq!(out.html, "<!--outer-->");
     }
 
     #[test]
-    fn a_keyed_part_renders_once_per_content() {
-        let mut view = pin!(ScopeView::self_contained(|| HoistView::new(OnceProbe {
-            resolved_first: false,
-            resolved_swap: false,
-        })));
+    fn a_keyed_part_is_written_once_per_content() {
+        /// Hoists the comments `a` and `b` under their own keys, twice
+        /// over, whenever it is polled.
+        struct OnceProbe {
+            polled_first: bool,
+            polled_swap: bool,
+        }
+
+        impl OnceProbe {
+            fn hoist_twice() {
+                for text in ["a", "b", "a", "b"] {
+                    Hoist::write_once(HoistKey::new(("comment", text)), |f| {
+                        f.write_comment(|f| f.write_str(text));
+                    });
+                }
+            }
+        }
+
+        impl View for OnceProbe {
+            fn poll_first(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<First>> {
+                Self::hoist_twice();
+                if mem::replace(&mut self.polled_first, true) {
+                    Poll::Ready(Ok(First {
+                        liveness: Liveness::Live,
+                        size_hint: 0,
+                    }))
+                } else {
+                    Poll::Pending
+                }
+            }
+
+            fn fmt_first(self: Pin<&mut Self>) {
+                Rendered::write(|f| f.write_str("content"));
+            }
+
+            fn poll_swap(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<Option<Swap>>> {
+                if mem::replace(&mut self.polled_swap, true) {
+                    return Poll::Ready(Ok(None));
+                }
+                Self::hoist_twice();
+                Poll::Ready(Ok(Some(Swap {
+                    region: region(),
+                    size_hint: 0,
+                })))
+            }
+
+            fn fmt_swap(self: Pin<&mut Self>) {
+                Rendered::write(|f| f.write_str("replacement"));
+            }
+        }
+
+        let mut view = pin!(HoistView::new(OnceProbe {
+            polled_first: false,
+            polled_swap: false,
+        }));
         let mut cx = Context::from_waker(Waker::noop());
 
-        // Two polls, each hoisting both keys twice: one part per key.
-        let first = loop {
-            if let Poll::Ready(first) = view.as_mut().poll_first(&mut cx) {
-                break first.unwrap();
-            }
-        };
-        assert_eq!(first.content.render(&Cx::new()), "<!--a--><!--b-->content");
+        // Two polls, each hoisting both keys twice, keep one part per key.
+        ready(view.as_mut());
+        assert_eq!(first(view.as_mut()), "<!--a--><!--b-->content");
 
-        // The swap's replacement is fresh content, so the keys hoist again.
-        let Poll::Ready(Ok(Some(swap))) = view.as_mut().poll_swap(&mut cx) else {
-            panic!("expected a swap");
-        };
-        assert_eq!(
-            swap.replacement.render(&Cx::new()),
-            "<!--a--><!--b-->replacement"
-        );
+        // The replacement is fresh content, so the keys are hoisted again.
+        assert!(matches!(
+            view.as_mut().poll_swap(&mut cx),
+            Poll::Ready(Ok(Some(_)))
+        ));
+        let replacement = Rendered::capture(|| view.as_mut().fmt_swap());
+        assert_eq!(replacement.html, "<!--a--><!--b-->replacement");
     }
 
     #[test]

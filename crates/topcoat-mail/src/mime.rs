@@ -156,13 +156,10 @@ mod tests {
     async fn html_with_derived_text_is_an_alternative() {
         let cx = &Cx::new();
         let mail = base()
-            .html(
-                cx,
-                view! {
-                    <h1>"Hi"</h1>
-                    <p>"Bye now"</p>
-                },
-            )
+            .html(view! {
+                <h1>"Hi"</h1>
+                <p>"Bye now"</p>
+            })
             .await
             .unwrap()
             .build()
@@ -178,7 +175,7 @@ mod tests {
     async fn html_alone_is_a_single_html_part() {
         let cx = &Cx::new();
         let mail = base()
-            .html(cx, view! { <h1>"Hi"</h1> })
+            .html(view! { <h1>"Hi"</h1> })
             .await
             .unwrap()
             .text(TextBody::None)
@@ -196,7 +193,7 @@ mod tests {
         let cx = &Cx::new();
         let mail = base()
             .text("Hi Bob")
-            .html(cx, view! { <h1>"Hi"</h1> })
+            .html(view! { <h1>"Hi"</h1> })
             .await
             .unwrap()
             .build()
@@ -215,7 +212,7 @@ mod tests {
         let cx = &Cx::new();
         let mail = base()
             .text("Hi Bob")
-            .html(cx, view! { <img src="cid:logo"> })
+            .html(view! { <img src="cid:logo"> })
             .await
             .unwrap()
             .attachments([Attachment::inline("logo", "image/png", b"\x89PNG")])

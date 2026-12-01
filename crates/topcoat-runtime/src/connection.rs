@@ -1,7 +1,7 @@
 use std::any::TypeId;
 
 use topcoat_core::context::{Cx, try_context};
-use topcoat_view::{HoistKey, hoist_once};
+use topcoat_view::{Hoist, HoistKey};
 
 /// Identifies a render requested through a browser connection.
 ///
@@ -34,10 +34,8 @@ pub(crate) struct ConnectedRender;
 #[must_use]
 #[track_caller]
 pub fn connected(cx: &Cx) -> bool {
-    hoist_once(HoistKey::new(TypeId::of::<ConnectedRender>()), |parts| {
-        parts.push_comment(|comment| {
-            comment.push_promoted_str_unescaped(&"::topcoat::connect");
-        });
+    Hoist::write_once(HoistKey::new(TypeId::of::<ConnectedRender>()), |f| {
+        f.write_comment(|f| f.write_str_unescaped("::topcoat::connect"));
     });
     connected_untracked(cx)
 }
@@ -83,7 +81,7 @@ mod tests {
             let result = check(&cx);
             Ok(view! { <p>(result)</p> })
         }));
-        block_on(view.single()).unwrap().render(&Cx::new())
+        block_on(view.single()).unwrap().html
     }
 
     #[test]

@@ -199,7 +199,7 @@ mod tests {
             .single()
             .await
             .unwrap()
-            .render(cx);
+            .html;
 
         assert!(
             html.contains(r#"href="https://example.com/about""#),
@@ -222,7 +222,7 @@ mod tests {
             .single()
             .await
             .unwrap()
-            .render(cx);
+            .html;
 
         assert!(
             html.contains(r#"property="og:url" content="https://example.com/teapot""#),
@@ -277,7 +277,7 @@ mod tests {
         .single()
         .await
         .unwrap()
-        .render(cx);
+        .html;
 
         let url = "https://example.com/static/preview.png";
         assert!(html.contains(&format!(r#"href="{url}""#)), "{html}");
@@ -299,7 +299,7 @@ mod tests {
             .single()
             .await
             .unwrap()
-            .render(cx);
+            .html;
         assert!(!html.contains("robots"), "{html}");
 
         let cx = &Cx::new().with(Metadata::new().robots(Robots::new().index(false)));
@@ -308,7 +308,7 @@ mod tests {
             .single()
             .await
             .unwrap()
-            .render(cx);
+            .html;
         assert!(html.contains("noindex"), "{html}");
     }
 }

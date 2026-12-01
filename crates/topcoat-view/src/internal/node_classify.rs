@@ -1,35 +1,36 @@
 use crate::{
-    BoxView, Child, NodeViewParts, View,
-    internal::{LiveView, MoveView, ScopeView},
+    BoxView, Child, NodeFragment, View,
+    internal::{BlockView, LiveView},
 };
 
-/// Splits a node value into synchronous parts and a view to poll.
+/// Splits a value in node position into a fragment to write and a view to
+/// poll.
 ///
-/// A [`NodeViewParts`] value supplies parts and an empty view. A view
-/// supplies no parts and is polled for its content. Both forms preserve
-/// the node's position in the template.
+/// A [`NodeFragment`] value supplies the fragment and an empty view. A view
+/// supplies an empty fragment and itself. Both forms keep the node's
+/// position in the template.
 pub trait NodeClassify {
-    /// The parts the burst pushes at the position.
-    type Parts: NodeViewParts;
-    /// The view the join drives for the position.
-    type Unit: View;
+    /// The fragment written at the position.
+    type Fragment: NodeFragment;
+    /// The view polled and written at the position.
+    type View: View;
 
-    /// Splits the value into its parts and its view.
-    fn classify(self) -> (Self::Parts, Self::Unit);
+    /// Splits the value into its fragment and its view.
+    fn classify(self) -> (Self::Fragment, Self::View);
 }
 
-impl<T: NodeViewParts> NodeClassify for T {
-    type Parts = T;
-    type Unit = ();
+impl<T: NodeFragment> NodeClassify for T {
+    type Fragment = T;
+    type View = ();
 
     #[inline]
-    fn classify(self) -> (Self::Parts, Self::Unit) {
+    fn classify(self) -> (Self::Fragment, Self::View) {
         (self, ())
     }
 }
 
-/// Implements [`NodeClassify`] for a view type: the view is the unit, and
-/// nothing is pushed for it.
+/// Implements [`NodeClassify`] for a view type: the view is the view half,
+/// and the fragment half is empty.
 macro_rules! classify_view {
     ($(#[$doc:meta])* impl<$($param:tt),*> for $ty:ty) => {
         $(#[$doc])*
@@ -37,11 +38,11 @@ macro_rules! classify_view {
         where
             $ty: View,
         {
-            type Parts = ();
-            type Unit = Self;
+            type Fragment = ();
+            type View = Self;
 
             #[inline]
-            fn classify(self) -> (Self::Parts, Self::Unit) {
+            fn classify(self) -> (Self::Fragment, Self::View) {
                 ((), self)
             }
         }
@@ -61,9 +62,5 @@ classify_view! {
 }
 
 classify_view! {
-    impl<Fut> for MoveView<Fut>
-}
-
-classify_view! {
-    impl<V> for ScopeView<V>
+    impl<Fut> for BlockView<Fut>
 }

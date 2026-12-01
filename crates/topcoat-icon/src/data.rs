@@ -1,4 +1,6 @@
-use topcoat_view::{ViewHandle, svg::ViewBox};
+use std::borrow::Cow;
+
+use topcoat_view::{Rendered, Unescaped, svg::ViewBox};
 
 /// An SVG icon's view box and body markup.
 ///
@@ -7,14 +9,18 @@ use topcoat_view::{ViewHandle, svg::ViewBox};
 #[derive(Debug, Clone)]
 pub struct IconData {
     view_box: ViewBox,
-    body: ViewHandle,
+    body: Cow<'static, str>,
 }
 
 impl IconData {
-    /// Creates an icon from its view box and body view.
+    /// Creates an icon from its view box and the rendered markup of its
+    /// body.
     #[must_use]
-    pub fn new(view_box: ViewBox, body: ViewHandle) -> Self {
-        Self { view_box, body }
+    pub fn new(view_box: ViewBox, body: Rendered) -> Self {
+        Self {
+            view_box,
+            body: Cow::Owned(body.html),
+        }
     }
 
     /// Creates an icon from trusted SVG markup. The body is rendered without
@@ -23,7 +29,7 @@ impl IconData {
     pub const fn unescaped_unchecked(view_box: ViewBox, body: &'static str) -> Self {
         Self {
             view_box,
-            body: ViewHandle::unescaped_unchecked(body),
+            body: Cow::Borrowed(body),
         }
     }
 
@@ -33,9 +39,9 @@ impl IconData {
         self.view_box
     }
 
-    /// Consumes the icon and returns its body view.
+    /// Consumes the icon and returns the markup of its body.
     #[must_use]
-    pub fn into_body(self) -> ViewHandle {
-        self.body
+    pub fn into_body(self) -> Unescaped<Cow<'static, str>> {
+        Unescaped::new_unchecked(self.body)
     }
 }

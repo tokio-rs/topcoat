@@ -1,6 +1,6 @@
 use quote::quote;
 
-use crate::view::hir::emit::{Emit, Emitter};
+use crate::view::hir::emit::{Body, Emit, SizeHint};
 
 /// Literal markup, emitted verbatim.
 pub(crate) struct StaticSegment {
@@ -8,8 +8,11 @@ pub(crate) struct StaticSegment {
 }
 
 impl Emit for StaticSegment {
-    fn emit(&self, emitter: &mut Emitter) {
+    fn emit(&self, body: &mut Body) {
         let string = &self.string;
-        emitter.burst(quote! { __b.markup(&#string); });
+        body.write(
+            SizeHint::Bytes(string.len()),
+            quote! { __f.write_str_unescaped(#string); },
+        );
     }
 }

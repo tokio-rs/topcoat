@@ -6,7 +6,7 @@ use topcoat::{
     context::Cx,
     metadata::Metadata,
     router::{error::not_found, href, page, query_params},
-    view::{AttributeValueViewParts, StaticClass, View, class, component, view},
+    view::{AttributeValueFragment, StaticClass, View, class, component, view},
 };
 
 use crate::{
@@ -230,7 +230,7 @@ pub async fn listing(cx: &Cx) -> Result<impl View> {
 #[component]
 async fn sidebar_link(
     cx: &Cx,
-    href: impl AttributeValueViewParts + Send,
+    href: impl AttributeValueFragment + Send,
     label: &str,
     count: usize,
     selected: bool,
