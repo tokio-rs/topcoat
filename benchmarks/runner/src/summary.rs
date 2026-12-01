@@ -3,7 +3,7 @@
 use console::{measure_text_width, style};
 
 use crate::{
-    results::{AppResult, AppStatus, Results, Throughput},
+    results::{AppResult, AppStatus, Results, Throughput, median},
     units,
 };
 
@@ -25,10 +25,10 @@ pub fn print(results: &Results) {
         let mut row = vec![app_label(app), app.rendering.to_string()];
         if app.status == AppStatus::Ok || !app.scenarios.is_empty() {
             for id in &scenario_ids {
-                row.push(rps_cell(primary_throughput(app, id, primary)));
+                row.push(rps_cell(app.throughput(id, primary)));
             }
         } else {
-            row.push(style(status_text(app)).yellow().to_string());
+            row.push(style(app.status_text()).yellow().to_string());
         }
         rows.push(row);
     }
@@ -49,26 +49,16 @@ pub fn print(results: &Results) {
         .to_vec(),
     ];
     for app in results.apps.iter().filter(|app| app.startup_ms.is_some()) {
-        let medians: Vec<_> = app
-            .scenarios
-            .iter()
-            .filter_map(|s| s.throughput.iter().find(|t| t.connections == primary))
-            .filter(|t| t.valid && !t.exceeded_thread_limit)
-            .filter_map(Throughput::median)
-            .collect();
-        let peak = medians.iter().map(|m| m.resources.peak_memory_bytes).max();
-        let mut efficiency: Vec<f64> = medians
-            .iter()
-            .filter_map(|m| m.resources.requests_per_cpu_second)
-            .collect();
-        efficiency.sort_by(f64::total_cmp);
-        let median_efficiency = efficiency
-            .get(efficiency.len().saturating_sub(1) / 2)
-            .copied();
+        let peak = app
+            .comparable_medians(primary)
+            .map(|m| m.resources.peak_memory_bytes)
+            .max();
+        let median_efficiency = median(
+            app.comparable_medians(primary)
+                .filter_map(|m| m.resources.requests_per_cpu_second),
+        );
         let payload = |page: &str| {
-            app.payload
-                .iter()
-                .find(|p| p.page == page)
+            app.payload(page)
                 .map_or_else(|| "-".to_owned(), |p| units::bytes(p.total.brotli))
         };
         rows.push(vec![
@@ -95,34 +85,6 @@ fn app_label(app: &AppResult) -> String {
     } else {
         app.name.clone()
     }
-}
-
-fn status_text(app: &AppResult) -> String {
-    let status = match app.status {
-        AppStatus::Ok => "ok",
-        AppStatus::Skipped => "skipped",
-        AppStatus::BuildFailed => "build failed",
-        AppStatus::StartFailed => "start failed",
-        AppStatus::Crashed => "crashed",
-        AppStatus::Interrupted => "interrupted",
-    };
-    match &app.error {
-        Some(error) => format!("{status}: {}", error.lines().next().unwrap_or("")),
-        None => status.to_owned(),
-    }
-}
-
-fn primary_throughput<'a>(
-    app: &'a AppResult,
-    scenario: &str,
-    connections: u32,
-) -> Option<&'a Throughput> {
-    app.scenarios
-        .iter()
-        .find(|s| s.id == scenario)?
-        .throughput
-        .iter()
-        .find(|t| t.connections == connections)
 }
 
 fn rps_cell(throughput: Option<&Throughput>) -> String {

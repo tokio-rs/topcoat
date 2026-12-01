@@ -1,6 +1,6 @@
 # Web framework benchmarks
 
-This directory compares Topcoat with other web frameworks on one realistic app: "Harbor Market", a small storefront with a home page, product listing and detail pages, a large orders table, a JSON API and two small interactive pieces. Every framework implements the same app under `apps/<id>/` following [`SPEC.md`](SPEC.md), and a Rust runner builds, starts and load tests each one in turn, then writes the numbers to `results.json` and a self-contained HTML report.
+This directory compares Topcoat with other web frameworks on one realistic app: "Harbor Market", a small storefront with a home page, product listing and detail pages, a large orders table, a JSON API and two small interactive pieces. Every framework implements the same app under `apps/<id>/` following [`SPEC.md`](SPEC.md), and a Rust runner builds, starts and load tests each one in turn, then writes the numbers to `results.json`, a self-contained HTML report and a Markdown report.
 
 ## Quick start
 
@@ -26,9 +26,9 @@ cargo bench-web run --profile quick --only topcoat,axum-maud
 
 | Command | What it does |
 |---------|--------------|
-| `run` | Builds the selected apps, then benchmarks them one at a time and writes `results/<timestamp>-<profile>/` with `results.json`, `report.html` and the app logs. Prints a summary table at the end. Exits with 2 if any measurement was invalid. |
+| `run` | Builds the selected apps, then benchmarks them one at a time and writes `results/<timestamp>-<profile>/` with `results.json`, `report.html`, `report.md` and the app logs. Prints a summary table at the end. Exits with 2 if any measurement was invalid. |
 | `verify` | Checks every selected app against the reference app `axum-maud`: status codes, content types, visible text, element counts and JSON. Prints a diff for each mismatch. See [Parity check](SPEC.md#parity-check). |
-| `report <dir>` | Regenerates `report.html` from a results directory or a `results.json` file, for example after updating the runner. |
+| `report <dir>` | Regenerates `report.html` and `report.md` from a results directory or a `results.json` file, for example after updating the runner. |
 | `list` | Lists the apps, the scenarios and the profiles. |
 | `doctor` | Shows the load generator, dataset, configuration, each app's readiness and the toolchain versions. |
 
@@ -111,6 +111,7 @@ Requests that rotate pick a random path or body per request.
 Each run writes `results/<timestamp>-<profile>/`, and `results/latest` points at the newest one. The directory is ignored by git.
 
 - `report.html`: the report. It is a single file with the data embedded, works offline and can be shared as is. It covers an overview of every app and scenario, throughput, latency percentiles, memory, CPU efficiency, startup time, client payload, a sortable table of every measurement, the configuration, the environment and the methodology. It follows the system light or dark mode and has a toggle.
+- `report.md`: the main tables of the report as Markdown, for places that render Markdown but not HTML, such as a file committed to GitHub or a pull request description. It covers requests per second, latency, resources, client payload, problems, the scenarios, the apps and the setup, without charts.
 - `results.json`: everything measured, described below.
 - `logs/<id>.build.log` and `logs/<id>.log`: build and server output.
 

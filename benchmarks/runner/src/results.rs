@@ -95,6 +95,20 @@ pub enum AppStatus {
     Interrupted,
 }
 
+impl AppStatus {
+    /// A short, human readable name of the status.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Skipped => "skipped",
+            Self::BuildFailed => "build failed",
+            Self::StartFailed => "start failed",
+            Self::Crashed => "crashed",
+            Self::Interrupted => "interrupted",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppResult {
     pub id: String,
@@ -120,6 +134,41 @@ pub struct AppResult {
     pub cpu_affinity: Option<String>,
     pub scenarios: Vec<ScenarioResult>,
     pub payload: Vec<PagePayload>,
+}
+
+impl AppResult {
+    /// The status, followed by the first line of the error if there is one.
+    pub fn status_text(&self) -> String {
+        let status = self.status.label();
+        match &self.error {
+            Some(error) => format!("{status}: {}", error.lines().next().unwrap_or("")),
+            None => status.to_owned(),
+        }
+    }
+
+    /// The measurements of `scenario` at `connections`, if they were taken.
+    pub fn throughput(&self, scenario: &str, connections: u32) -> Option<&Throughput> {
+        self.scenarios
+            .iter()
+            .find(|s| s.id == scenario)?
+            .throughput
+            .iter()
+            .find(|t| t.connections == connections)
+    }
+
+    /// The median run of every scenario at `connections` that can be compared with other apps.
+    pub fn comparable_medians(&self, connections: u32) -> impl Iterator<Item = &Measurement> {
+        self.scenarios
+            .iter()
+            .filter_map(move |s| s.throughput.iter().find(|t| t.connections == connections))
+            .filter(|t| t.comparable())
+            .filter_map(Throughput::median)
+    }
+
+    /// The client payload of `page`, if it was measured.
+    pub fn payload(&self, page: &str) -> Option<&PagePayload> {
+        self.payload.iter().find(|p| p.page == page)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +206,12 @@ pub struct Throughput {
 impl Throughput {
     pub fn median(&self) -> Option<&Measurement> {
         self.runs.get(self.median_index?)
+    }
+
+    /// `true` if every run is valid and within the thread limit, so the median can be
+    /// compared with other apps.
+    pub fn comparable(&self) -> bool {
+        self.valid && !self.exceeded_thread_limit
     }
 }
 
@@ -303,6 +358,13 @@ impl std::ops::AddAssign for Sizes {
         self.gzip += other.gzip;
         self.brotli += other.brotli;
     }
+}
+
+/// The median of `values`, the lower one for an even count.
+pub fn median(values: impl IntoIterator<Item = f64>) -> Option<f64> {
+    let mut values: Vec<f64> = values.into_iter().collect();
+    values.sort_by(f64::total_cmp);
+    values.get(values.len().checked_sub(1)? / 2).copied()
 }
 
 #[cfg(test)]

@@ -19,8 +19,8 @@ pub fn write(results: &Results, path: &Path) -> Result<()> {
     std::fs::write(path, html).with_context(|| format!("cannot write {}", path.display()))
 }
 
-/// Regenerates `report.html` next to the `results.json` at `path` (a file or its directory)
-/// and returns the directory.
+/// Regenerates `report.html` and `report.md` next to the `results.json` at `path` (a file or
+/// its directory) and returns the directory.
 pub fn regenerate(path: &Path) -> Result<PathBuf> {
     let (dir, file) = if path.is_dir() {
         (path.to_path_buf(), path.join("results.json"))
@@ -33,7 +33,10 @@ pub fn regenerate(path: &Path) -> Result<PathBuf> {
     let results = Results::load(&file)?;
     let report = dir.join("report.html");
     write(&results, &report)?;
-    println!("Report: {}", report.display());
+    let markdown = dir.join("report.md");
+    crate::markdown::write(&results, &markdown)?;
+    println!("Report:   {}", report.display());
+    println!("Markdown: {}", markdown.display());
     Ok(dir)
 }
 

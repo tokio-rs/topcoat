@@ -114,14 +114,19 @@ pub fn count(value: f64) -> String {
     out
 }
 
-/// Formats milliseconds with a precision that suits the magnitude.
+/// Formats milliseconds with a precision that suits the magnitude, e.g. `1.25 ms`.
 pub fn millis(value: f64) -> String {
+    format!("{} ms", millis_number(value))
+}
+
+/// Formats milliseconds like [`millis`], without the unit.
+pub fn millis_number(value: f64) -> String {
     if value < 1.0 {
-        format!("{value:.3} ms")
+        format!("{value:.3}")
     } else if value < 100.0 {
-        format!("{value:.2} ms")
+        format!("{value:.2}")
     } else {
-        format!("{value:.0} ms")
+        format!("{value:.0}")
     }
 }
 

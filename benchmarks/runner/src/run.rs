@@ -175,12 +175,15 @@ pub fn run(root: &Path, config: &Config, dry_run: bool) -> Result<ExitCode> {
     results.save(&dir.join("results.json"))?;
     let report = dir.join("report.html");
     crate::report::write(&results, &report)?;
+    let markdown = dir.join("report.md");
+    crate::markdown::write(&results, &markdown)?;
     let _ = std::fs::remove_dir_all(&work);
     update_latest_link(&config.output_root(root), &dir);
 
     crate::summary::print(&results);
-    println!("\nReport:  {}", style(report.display()).bold());
-    println!("Results: {}", dir.join("results.json").display());
+    println!("\nReport:   {}", style(report.display()).bold());
+    println!("Markdown: {}", markdown.display());
+    println!("Results:  {}", dir.join("results.json").display());
     if config.open {
         crate::report::open(&report);
     }

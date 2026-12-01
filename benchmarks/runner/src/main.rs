@@ -10,6 +10,7 @@ mod environment;
 mod html;
 mod load;
 mod manifest;
+mod markdown;
 mod payload;
 mod report;
 mod results;
@@ -44,11 +45,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Build, start and load test the selected apps, then write results and an HTML report.
+    /// Build, start and load test the selected apps, then write results and the reports.
     Run(Box<RunArgs>),
     /// Check that every selected app renders the same content as the reference app.
     Verify(VerifyArgs),
-    /// Regenerate `report.html` from a saved results directory or `results.json` file.
+    /// Regenerate `report.html` and `report.md` from a saved results directory or `results.json` file.
     Report(ReportArgs),
     /// List the apps and scenarios.
     List(CommonArgs),
