@@ -34,7 +34,7 @@ runner/            Rust CLI (`cargo bench-web`), report template
 results/           gitignored output, one directory per run
 ```
 
-App ids: `topcoat`, `axum-maud` (reference), `leptos`, `leptos-islands`, `dioxus`, `nextjs`, `rails`, `aspnet`, `go-templ`, `django`, `phoenix`.
+App ids: `topcoat`, `axum-maud` (reference), `leptos`, `leptos-islands`, `dioxus`, `laravel-rust`, `nextjs`, `rails`, `aspnet`, `go-templ`, `django`, `phoenix`.
 
 ## Dataset
 
