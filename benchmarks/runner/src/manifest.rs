@@ -12,12 +12,13 @@ use serde::{Deserialize, Serialize};
 use crate::config::Config;
 
 /// The order apps appear in when nothing else decides it. Unknown ids follow alphabetically.
-const PREFERRED_ORDER: [&str; 11] = [
+const PREFERRED_ORDER: [&str; 12] = [
     "topcoat",
     "axum-maud",
     "leptos",
     "leptos-islands",
     "dioxus",
+    "laravel-rust",
     "nextjs",
     "rails",
     "aspnet",

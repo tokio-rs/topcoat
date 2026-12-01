@@ -1,0 +1,89 @@
+{% macro stars(tenths, label, size="small") -%}
+{%- set filled = (tenths + 5) // 10 -%}
+<span class="flex items-center gap-0.5" role="img" aria-label="Rated {{ label }} out of 5">
+{%- for index in range(5) -%}
+<svg viewBox="0 0 20 20" class="{{ ("size-4 fill-amber-400" if index < filled else "size-4 fill-stone-300") if size == "small" else ("size-5 fill-amber-400" if index < filled else "size-5 fill-stone-300") }}"><path d="M10 1l3 6 6 1-4 4 1 6-6-3-6 3 1-6-4-4 6-1z"></path></svg>
+{%- endfor -%}
+</span>
+{%- endmacro %}
+
+{% macro product_image(product) -%}
+<div class="relative aspect-square overflow-hidden rounded-2xl {{ product.palette.tile }}">
+  <div class="absolute left-1/2 top-1/2 aspect-square w-2/5 -translate-x-1/2 -translate-y-1/2 rotate-6 rounded-[28%] shadow-xl transition group-hover:rotate-12 {{ product.palette.accent }}"></div>
+  {% if product.stock == 0 or product.compare_at_cents is not none %}
+  <div class="absolute left-3 top-3 flex gap-1.5">
+    {% if product.stock == 0 %}<span class="rounded-full bg-stone-900 px-2.5 py-1 text-xs font-medium text-white">Sold out</span>{% endif %}
+    {% if product.compare_at_cents is not none %}<span class="rounded-full bg-rose-600 px-2.5 py-1 text-xs font-medium text-white">Sale</span>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro product_card(product) -%}
+<article class="group relative flex flex-col">
+  {{ product_image(product) }}
+  <div class="mt-4 flex flex-1 flex-col">
+    <p class="text-xs font-medium uppercase tracking-wide text-stone-500">{{ product.category }}</p>
+    <h3 class="mt-1 text-sm font-semibold text-stone-900 group-hover:text-teal-800">
+      <a href="{{ route("handlers::products::show", product.id) }}"><span class="absolute inset-0"></span>{{ product.name }}</a>
+    </h3>
+    <p class="mt-1 line-clamp-2 text-sm text-stone-600">{{ product.tagline }}</p>
+    {% set rating = product.rating|rating %}
+    <div class="mt-2 flex items-center gap-1.5">
+      {{ stars(product.rating_tenths, rating) }}
+      <span class="text-xs text-stone-500">{{ rating }} ({{ product.review_count|count }})</span>
+    </div>
+    <div class="mt-auto flex items-end justify-between gap-2 pt-3">
+      <p class="flex items-baseline gap-2">
+        <span class="font-semibold text-stone-900">{{ product.price_cents|money }}</span>
+        {% if product.compare_at_cents is not none %}<s class="text-sm text-stone-400">{{ product.compare_at_cents|money }}</s>{% endif %}
+      </p>
+      <span class="flex items-center gap-1.5 text-xs text-stone-500"><span class="size-3 rounded-full ring-1 ring-black/10 {{ product.palette.accent }}"></span>{{ product.palette.label }}</span>
+    </div>
+    {% if 1 <= product.stock <= 9 %}<p class="mt-1 text-xs font-medium text-amber-700">Only {{ product.stock }} left</p>{% endif %}
+  </div>
+</article>
+{%- endmacro %}
+
+{% macro breadcrumbs(trail, current) -%}
+<nav aria-label="Breadcrumb" class="text-sm">
+  <ol class="flex flex-wrap items-center gap-1.5 text-stone-500">
+    {% for crumb in trail %}
+    <li class="flex items-center gap-1.5"><a href="{{ crumb.url }}" class="hover:text-stone-900">{{ crumb.label }}</a>{% include "icons.chevron-right" %}</li>
+    {% endfor %}
+    <li><span aria-current="page" class="font-medium text-stone-900">{{ current }}</span></li>
+  </ol>
+</nav>
+{%- endmacro %}
+
+{% macro pagination(pages) -%}
+<nav aria-label="Pagination" class="mt-12 flex items-center justify-between gap-4 border-t border-stone-200 pt-6">
+  {% if pages.previous_url %}
+  <a href="{{ pages.previous_url }}" class="flex items-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100">{% include "icons.arrow-left" %}Previous</a>
+  {% else %}
+  <span aria-disabled="true" class="flex items-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-stone-300">{% include "icons.arrow-left" %}Previous</span>
+  {% endif %}
+  <p class="text-sm text-stone-600 sm:hidden">Page {{ pages.page }} of {{ pages.page_count }}</p>
+  <ul class="hidden items-center gap-1 sm:flex">
+    {% for link in pages.pages %}
+    <li>{% if link.current %}<a href="{{ link.url }}" aria-current="page" class="flex size-10 items-center justify-center rounded-full bg-stone-900 text-sm font-semibold text-white">{{ link.number }}</a>{% else %}<a href="{{ link.url }}" class="flex size-10 items-center justify-center rounded-full text-sm font-medium text-stone-600 hover:bg-stone-100">{{ link.number }}</a>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if pages.next_url %}
+  <a href="{{ pages.next_url }}" class="flex items-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100">Next{% include "icons.arrow-right" %}</a>
+  {% else %}
+  <span aria-disabled="true" class="flex items-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-stone-300">Next{% include "icons.arrow-right" %}</span>
+  {% endif %}
+</nav>
+{%- endmacro %}
+
+{% macro status_badge(status) -%}
+<span class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset
+{%- if status == "pending" %} bg-amber-50 text-amber-800 ring-amber-600/20">Pending
+{%- elif status == "paid" %} bg-sky-50 text-sky-800 ring-sky-600/20">Paid
+{%- elif status == "shipped" %} bg-indigo-50 text-indigo-700 ring-indigo-600/20">Shipped
+{%- elif status == "delivered" %} bg-emerald-50 text-emerald-800 ring-emerald-600/20">Delivered
+{%- elif status == "refunded" %} bg-stone-100 text-stone-700 ring-stone-500/20">Refunded
+{%- else %} bg-rose-50 text-rose-700 ring-rose-600/20">Cancelled
+{%- endif %}</span>
+{%- endmacro %}
