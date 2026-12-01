@@ -2,7 +2,7 @@ use topcoat::{
     Result,
     context::Cx,
     router::{{ "{" }}{{ paths.param() }}, route},
-    view::{ViewExt, ViewHandle, view},
+    view::{Rendered, ViewExt, view},
 };
 
 use super::todo_list;
@@ -11,13 +11,13 @@ use crate::features::todo::Todo;
 {{ paths.param() }}!(pub id: u64 else bad_request);
 
 #[route{{ paths.route("PATCH", "/todos/{id}") }}]
-pub async fn toggle(cx: &Cx) -> Result<ViewHandle> {
+pub async fn toggle(cx: &Cx) -> Result<Rendered> {
     Todo::toggle(cx, *id(cx)?).await?;
     Ok(view! { todo_list() }.single().await?)
 }
 
 #[route{{ paths.route("DELETE", "/todos/{id}") }}]
-pub async fn delete(cx: &Cx) -> Result<ViewHandle> {
+pub async fn delete(cx: &Cx) -> Result<Rendered> {
     Todo::remove(cx, *id(cx)?).await?;
     Ok(view! { todo_list() }.single().await?)
 }
