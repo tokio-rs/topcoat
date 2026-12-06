@@ -171,6 +171,10 @@ Each heading element receives an `id` attribute generated from its text content.
 
 Fenced code block meta strings are parsed and attached as `data-*` attributes on the `<pre>` element: `data-lang` for the language identifier, `data-lines` for line highlight ranges, `data-title` for the block title, and `data-emphasis` for search terms.
 
+## Frontmatter
+
+Frontmatter is parsed to keep it out of the rendered output, but an expression macro has nowhere to return it.
+
 # File Extensions
 
 Both extensions are parsed with the same MDX grammar; the extension is a naming convention, not a parser switch. Component tags work in `.md` files too, and MDX syntax rules (such as `{/* text */}` comments) apply to both.

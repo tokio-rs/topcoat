@@ -6,7 +6,7 @@ use quote::ToTokens;
 use syn::{Path, spanned::Spanned, token::Paren};
 use topcoat_mdx_grammar::{
     parse::get_parse_options,
-    walker::{Definitions, WalkContext, Walked},
+    walker::{Definitions, WalkContext, Walked, extract_frontmatter},
 };
 use topcoat_view_grammar::view::{Component, Node, Nodes, View};
 
@@ -18,7 +18,7 @@ pub(crate) struct MdxDocument {
 }
 
 impl MdxDocument {
-    /// Parses `content` with the MDX and GFM extensions on.
+    /// Parses `content` with the MDX, GFM and frontmatter extensions on.
     ///
     /// # Errors
     ///
@@ -30,7 +30,8 @@ impl MdxDocument {
         Ok(Self { root })
     }
 
-    /// Walks the document body into view nodes.
+    /// Walks the document body into view nodes, leaving out the frontmatter
+    /// block.
     ///
     /// # Errors
     ///
@@ -44,8 +45,9 @@ impl MdxDocument {
         };
         let ctx = WalkContext::new(&registry.components, &registry.overrides, span, definitions);
 
+        let skipped = usize::from(extract_frontmatter(&self.root).is_some());
         let body = match &self.root {
-            mdast::Node::Root(root) => root.children.as_slice(),
+            mdast::Node::Root(root) => root.children.get(skipped..).unwrap_or_default(),
             _ => &[],
         };
 
@@ -100,12 +102,23 @@ pub(crate) fn emit_view(body: Nodes, wrapper: Option<&Wrapper>) -> TokenStream {
 mod tests {
     use proc_macro2::Span;
 
-    use super::MdxDocument;
+    use super::{MdxDocument, emit_view};
     use crate::{input::Registry, source::MacroKind};
 
     fn document(content: &str) -> MdxDocument {
         MdxDocument::parse(content, MacroKind::CompileMdx, Span::call_site())
             .expect("fixture parses")
+    }
+
+    #[test]
+    fn frontmatter_is_not_rendered() {
+        let with =
+            document("---\ntitle: T\n---\n\nbody").walk(&Registry::default(), Span::call_site());
+        let without = document("body").walk(&Registry::default(), Span::call_site());
+        assert_eq!(
+            emit_view(with.expect("walks"), None).to_string(),
+            emit_view(without.expect("walks"), None).to_string()
+        );
     }
 
     #[test]

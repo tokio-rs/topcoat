@@ -165,6 +165,36 @@ impl HeadingIds {
     }
 }
 
+/// Format of the frontmatter extracted from an MDX document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub enum FrontmatterFormat {
+    /// YAML frontmatter (between `---` delimiters).
+    Yaml,
+    /// TOML frontmatter (between `+++` delimiters).
+    Toml,
+}
+
+/// Extracts YAML or TOML frontmatter from the mdast root node.
+///
+/// Only the first child of the root can be frontmatter. Returns the raw
+/// frontmatter text and its format, or `None` when the first child is not a
+/// `Yaml` or `Toml` node.
+///
+/// `MdxjsEsm` frontmatter is not extracted: it holds JavaScript expressions
+/// that cannot be deserialized into Rust types.
+#[must_use]
+pub fn extract_frontmatter(root: &mdast::Node) -> Option<(String, FrontmatterFormat)> {
+    let mdast::Node::Root(root) = root else {
+        return None;
+    };
+    match root.children.first()? {
+        mdast::Node::Yaml(y) => Some((y.value.clone(), FrontmatterFormat::Yaml)),
+        mdast::Node::Toml(t) => Some((t.value.clone(), FrontmatterFormat::Toml)),
+        _ => None,
+    }
+}
+
 /// Parses MDX and walks it into a `View`.
 ///
 /// Two passes: first the definitions and footnote definitions are collected
@@ -303,6 +333,7 @@ pub(crate) fn walk_node(ctx: &WalkContext, node: &mdast::Node) -> Vec<Node> {
         // - FootnoteDefinition: rendered at document end, not inline
         //
         // Handled elsewhere:
+        // - Yaml, Toml: extracted by extract_frontmatter() before the walk
         // - TableRow, TableCell: handled internally by walk_table
         //
         // Not yet supported:
@@ -330,6 +361,74 @@ mod tests {
             mdast::Node::Root(root) => root,
             other => panic!("expected root, got {other:?}"),
         }
+    }
+
+    // ---- Frontmatter extraction ----
+
+    #[test]
+    fn extract_frontmatter_reads_yaml_and_toml() {
+        let cases = [
+            (
+                "---\ntitle: Hello\ndate: 2024-01-01\n---\n\n# Body",
+                Some(("title: Hello\ndate: 2024-01-01", FrontmatterFormat::Yaml)),
+            ),
+            (
+                "---\nkey: value\n---",
+                Some(("key: value", FrontmatterFormat::Yaml)),
+            ),
+            (
+                "+++\ntitle = \"Hello\"\n[nested]\nkey = \"value\"\n+++\n\n# Body",
+                Some((
+                    "title = \"Hello\"\n[nested]\nkey = \"value\"",
+                    FrontmatterFormat::Toml,
+                )),
+            ),
+        ];
+        for (content, expected) in cases {
+            let expected = expected.map(|(value, format)| (value.to_string(), format));
+            assert_eq!(
+                extract_frontmatter(&parse_to_root(content)),
+                expected,
+                "content: {content:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_frontmatter_keeps_custom_fields_verbatim() {
+        let content = "---\ntitle: \"T\"\nsubtitle: \"S\"\npublishDate: \"2025-01-01\"\nkeywords: [a, b]\n---\n\n# Body";
+        let (value, format) =
+            extract_frontmatter(&parse_to_root(content)).expect("frontmatter present");
+        assert_eq!(format, FrontmatterFormat::Yaml);
+        for field in ["subtitle:", "publishDate:", "keywords:"] {
+            assert!(value.contains(field), "missing {field} in {value:?}");
+        }
+    }
+
+    #[test]
+    fn extract_frontmatter_ignores_other_first_children() {
+        let cases = [
+            "# Heading\n\nPlain text",
+            "# heading",
+            "```js\nexport const title = \"Hello\";\n```\n\n# Body",
+            "# Heading\n\n---\nkey: value\n---",
+        ];
+        for content in cases {
+            assert_eq!(
+                extract_frontmatter(&parse_to_root(content)),
+                None,
+                "content: {content:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_frontmatter_requires_a_root() {
+        let text = mdast::Node::Text(mdast::Text {
+            value: "---".to_string(),
+            position: None,
+        });
+        assert_eq!(extract_frontmatter(&text), None);
     }
 
     // ---- WalkContext ----

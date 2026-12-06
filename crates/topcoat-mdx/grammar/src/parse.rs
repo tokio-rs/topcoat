@@ -1,7 +1,7 @@
 //! Parser configuration for `markdown-rs`.
 //!
 //! Provides `get_parse_options()` which returns a `ParseOptions` value with
-//! GFM and MDX JSX constructs enabled. HTML passthrough
+//! GFM, MDX JSX, and frontmatter constructs enabled. HTML passthrough
 //! (`html_flow`, `html_text`) is intentionally disabled so that `<` tokens
 //! are dispatched to MDX JSX instead of raw HTML productions.
 
@@ -9,8 +9,8 @@ use markdown::{Constructs, ParseOptions};
 
 /// Returns the default parse options for MDX compilation.
 ///
-/// Enables GFM extensions (tables, strikethrough, task lists, autolinks) and
-/// MDX JSX flow and text support.
+/// Enables GFM extensions (tables, strikethrough, task lists, autolinks),
+/// MDX JSX flow and text support, and YAML frontmatter.
 ///
 /// HTML passthrough is disabled: `markdown-rs` dispatches `<` to HTML flow
 /// before MDX JSX, so self-closing tags like `<Widget />` are consumed as
@@ -22,6 +22,7 @@ pub fn get_parse_options() -> ParseOptions {
     let mut constructs = Constructs::gfm();
     constructs.mdx_jsx_flow = true;
     constructs.mdx_jsx_text = true;
+    constructs.frontmatter = true;
     // Disable HTML passthrough so that <Widget /> is not consumed as raw
     // COMPLETE HTML. This is a security improvement: raw <script>/<iframe>
     // cannot slip through the MDX pipeline.
@@ -38,12 +39,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enables_gfm_and_mdx_jsx() {
+    fn enables_gfm_mdx_jsx_and_frontmatter() {
         let constructs = get_parse_options().constructs;
         assert!(constructs.gfm_table);
         assert!(constructs.gfm_strikethrough);
         assert!(constructs.mdx_jsx_flow);
         assert!(constructs.mdx_jsx_text);
+        assert!(constructs.frontmatter);
     }
 
     #[test]
