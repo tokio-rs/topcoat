@@ -74,6 +74,11 @@ members = [
     "examples/ui",
     "examples/websocket",
 
+    "examples/mdx/simple",
+    "examples/mdx/components",
+    "examples/mdx/overrides",
+    "examples/mdx/gfm",
+
     "demos/admin",
 
     "benchmarks/apps/topcoat",

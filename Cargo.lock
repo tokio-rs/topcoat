@@ -3099,6 +3099,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "mdx-components"
+version = "0.12.1"
+dependencies = [
+ "tokio",
+ "topcoat",
+]
+
+[[package]]
+name = "mdx-gfm"
+version = "0.12.1"
+dependencies = [
+ "tokio",
+ "topcoat",
+]
+
+[[package]]
+name = "mdx-overrides"
+version = "0.12.1"
+dependencies = [
+ "tokio",
+ "topcoat",
+]
+
+[[package]]
+name = "mdx-simple"
+version = "0.12.1"
+dependencies = [
+ "tokio",
+ "topcoat",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
