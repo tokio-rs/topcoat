@@ -41,6 +41,7 @@ members = [
     "crates/topcoat-view/macro",
 
     "crates/topcoat-mdx",
+    "crates/topcoat-mdx/grammar",
 
     "examples/alpine-ajax",
     "examples/asset",
@@ -156,6 +157,7 @@ topcoat-l10n-grammar = { version = "0.12.1", path = "crates/topcoat-l10n/grammar
 topcoat-l10n-macro = { version = "0.12.1", path = "crates/topcoat-l10n/macro" }
 topcoat-mail = { version = "0.12.1", path = "crates/topcoat-mail" }
 topcoat-mdx = { version = "0.12.1", path = "crates/topcoat-mdx" }
+topcoat-mdx-grammar = { version = "0.12.1", path = "crates/topcoat-mdx/grammar" }
 topcoat-metadata = { version = "0.12.1", path = "crates/topcoat-metadata" }
 topcoat-openapi = { version = "0.12.1", path = "crates/topcoat-openapi" }
 topcoat-router = { version = "0.12.1", path = "crates/topcoat-router" }
@@ -220,6 +222,7 @@ inventory = "0.3.24"
 ipnet = "2"
 jiff = "0.2"
 lettre = { version = "0.11", default-features = false }
+markdown = "1.0"
 matchit = "0.9"
 memchr = "2.8"
 mime_guess = "2"

@@ -55,6 +55,7 @@ changelog_include = [
     "topcoat-l10n-macro",
     "topcoat-mail",
     "topcoat-mdx",
+    "topcoat-mdx-grammar",
     "topcoat-metadata",
     "topcoat-openapi",
     "topcoat-router",
@@ -179,6 +180,11 @@ version_group = "topcoat"
 
 [[package]]
 name = "topcoat-mdx"
+release = true
+version_group = "topcoat"
+
+[[package]]
+name = "topcoat-mdx-grammar"
 release = true
 version_group = "topcoat"
 
