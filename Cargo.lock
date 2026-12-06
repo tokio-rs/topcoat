@@ -5863,6 +5863,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "topcoat-mdx"
+version = "0.12.1"
+
+[[package]]
 name = "topcoat-metadata"
 version = "0.12.1"
 dependencies = [
