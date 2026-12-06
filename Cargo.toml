@@ -76,6 +76,9 @@ members = [
 
     "examples/mdx/simple",
     "examples/mdx/components",
+    "examples/mdx/blog",
+    "examples/mdx/docs-site",
+    "examples/mdx/mdx-pages",
     "examples/mdx/overrides",
     "examples/mdx/gfm",
 

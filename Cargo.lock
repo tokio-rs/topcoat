@@ -3099,7 +3099,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "mdx-blog"
+version = "0.12.1"
+dependencies = [
+ "serde",
+ "tokio",
+ "topcoat",
+]
+
+[[package]]
 name = "mdx-components"
+version = "0.12.1"
+dependencies = [
+ "tokio",
+ "topcoat",
+]
+
+[[package]]
+name = "mdx-docs-site"
 version = "0.12.1"
 dependencies = [
  "tokio",
@@ -3116,6 +3133,14 @@ dependencies = [
 
 [[package]]
 name = "mdx-overrides"
+version = "0.12.1"
+dependencies = [
+ "tokio",
+ "topcoat",
+]
+
+[[package]]
+name = "mdx-pages"
 version = "0.12.1"
 dependencies = [
  "tokio",
