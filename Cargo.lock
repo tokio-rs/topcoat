@@ -5540,6 +5540,8 @@ dependencies = [
  "topcoat-l10n",
  "topcoat-l10n-macro",
  "topcoat-mail",
+ "topcoat-mdx",
+ "topcoat-mdx-macro",
  "topcoat-metadata",
  "topcoat-openapi",
  "topcoat-router",
@@ -5874,6 +5876,10 @@ dependencies = [
 [[package]]
 name = "topcoat-mdx"
 version = "0.12.1"
+dependencies = [
+ "topcoat",
+ "topcoat-mdx-macro",
+]
 
 [[package]]
 name = "topcoat-mdx-grammar"
@@ -5885,6 +5891,21 @@ dependencies = [
  "quote",
  "syn 3.0.6",
  "topcoat-core-grammar",
+ "topcoat-view-grammar",
+]
+
+[[package]]
+name = "topcoat-mdx-macro"
+version = "0.12.1"
+dependencies = [
+ "markdown",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+ "tokio",
+ "topcoat",
+ "topcoat-core-grammar",
+ "topcoat-mdx-grammar",
  "topcoat-view-grammar",
 ]
 

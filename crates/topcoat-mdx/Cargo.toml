@@ -10,6 +10,12 @@ keywords.workspace = true
 categories.workspace = true
 rust-version.workspace = true
 
+[dependencies]
+topcoat-mdx-macro.workspace = true
+
+[dev-dependencies]
+topcoat = { workspace = true, features = ["mdx"] }
+
 [lints]
 workspace = true
 

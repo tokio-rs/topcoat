@@ -18,6 +18,7 @@ default = [
 	"cookie",
 	"font",
 	"icon",
+	"mdx",
 	"metadata",
 	"router",
 	"runtime",
@@ -47,6 +48,7 @@ full = [
 	"l10n-number",
 	"mail",
 	"mail-smtp",
+	"mdx",
 	"metadata",
 	"multipart",
 	"openapi",
@@ -152,6 +154,11 @@ mail-smtp = [
 	"mail",
 	"topcoat-mail/smtp",
 ]
+mdx = [
+	"dep:topcoat-mdx",
+	"dep:topcoat-mdx-macro",
+	"router",
+]
 metadata = [
 	"dep:topcoat-metadata",
 	"view",
@@ -237,6 +244,8 @@ topcoat-icon-macro = { workspace = true, optional = true }
 topcoat-l10n = { workspace = true, optional = true }
 topcoat-l10n-macro = { workspace = true, optional = true }
 topcoat-mail = { workspace = true, optional = true }
+topcoat-mdx = { workspace = true, optional = true }
+topcoat-mdx-macro = { workspace = true, optional = true }
 topcoat-metadata = { workspace = true, optional = true }
 topcoat-openapi = { workspace = true, optional = true }
 topcoat-router = { workspace = true, optional = true }
