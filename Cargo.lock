@@ -3116,9 +3116,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "mdx-content-index"
+version = "0.12.1"
+dependencies = [
+ "serde",
+ "serde-saphyr",
+ "tokio",
+ "toml",
+ "topcoat",
+]
+
+[[package]]
 name = "mdx-docs-site"
 version = "0.12.1"
 dependencies = [
+ "tokio",
+ "topcoat",
+]
+
+[[package]]
+name = "mdx-frontmatter"
+version = "0.12.1"
+dependencies = [
+ "serde",
  "tokio",
  "topcoat",
 ]
