@@ -1,3 +1,4 @@
+#![doc = include_str!("../docs/mdx.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 // Called by generated `mdx_pages!` and `mdx_page!` output, which resolves
