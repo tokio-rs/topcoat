@@ -2,19 +2,43 @@
 
 use markdown::mdast;
 use proc_macro2::{Span, TokenStream};
-use quote::ToTokens;
-use syn::{Path, spanned::Spanned, token::Paren};
+use quote::{ToTokens, quote};
+use syn::{
+    Ident, Path,
+    spanned::Spanned,
+    token::{Colon, Paren},
+};
+use topcoat_core_grammar::common::{lenient, paths::topcoat_mdx};
 use topcoat_mdx_grammar::{
     parse::get_parse_options,
-    walker::{Definitions, WalkContext, Walked, extract_frontmatter},
+    walker::{Definitions, FrontmatterFormat, WalkContext, Walked, extract_frontmatter},
 };
-use topcoat_view_grammar::view::{Component, Node, Nodes, View};
+use topcoat_view_grammar::view::{Component, NamedArg, NamedArgValue, Node, Nodes, View};
 
 use crate::{input::Registry, source::MacroKind};
 
+/// Frontmatter as written in the file, with the syntax it used.
+pub(crate) struct Frontmatter {
+    pub(crate) source: String,
+    pub(crate) format: FrontmatterFormat,
+}
+
+impl Frontmatter {
+    /// The runtime function that deserializes this frontmatter into the
+    /// caller's type.
+    pub(crate) fn deserializer(&self) -> TokenStream {
+        match self.format {
+            FrontmatterFormat::Yaml => quote! { #topcoat_mdx::__private::parse_yaml },
+            FrontmatterFormat::Toml => quote! { #topcoat_mdx::__private::parse_toml },
+        }
+    }
+}
+
 /// A parsed MDX file.
 pub(crate) struct MdxDocument {
+    content: String,
     root: mdast::Node,
+    frontmatter: Option<Frontmatter>,
 }
 
 impl MdxDocument {
@@ -23,15 +47,42 @@ impl MdxDocument {
     /// # Errors
     ///
     /// Returns an error at `span` when the markdown parser rejects the file.
-    pub(crate) fn parse(content: &str, kind: MacroKind, span: Span) -> syn::Result<Self> {
-        let root = markdown::to_mdast(content, &get_parse_options()).map_err(|error| {
+    pub(crate) fn parse(content: String, kind: MacroKind, span: Span) -> syn::Result<Self> {
+        let root = markdown::to_mdast(&content, &get_parse_options()).map_err(|error| {
             syn::Error::new(span, format!("{} parse error: {error}", kind.name()))
         })?;
-        Ok(Self { root })
+        let frontmatter =
+            extract_frontmatter(&root).map(|(source, format)| Frontmatter { source, format });
+        Ok(Self {
+            content,
+            root,
+            frontmatter,
+        })
     }
 
-    /// Walks the document body into view nodes, leaving out the frontmatter
-    /// block.
+    /// The frontmatter block, when the file starts with one.
+    pub(crate) const fn frontmatter(&self) -> Option<&Frontmatter> {
+        self.frontmatter.as_ref()
+    }
+
+    /// The number of whitespace-separated words after the frontmatter.
+    pub(crate) fn body_word_count(&self) -> usize {
+        // The frontmatter node spans its delimiters too, so its end offset is
+        // where the body starts.
+        let body_start = match &self.root {
+            mdast::Node::Root(root) if self.frontmatter.is_some() => root
+                .children
+                .first()
+                .and_then(mdast::Node::position)
+                .map_or(0, |position| position.end.offset),
+            _ => 0,
+        };
+        self.content
+            .get(body_start..)
+            .map_or(0, |body| body.split_whitespace().count())
+    }
+
+    /// Walks the document body into view nodes.
     ///
     /// # Errors
     ///
@@ -45,7 +96,7 @@ impl MdxDocument {
         };
         let ctx = WalkContext::new(&registry.components, &registry.overrides, span, definitions);
 
-        let skipped = usize::from(extract_frontmatter(&self.root).is_some());
+        let skipped = usize::from(self.frontmatter.is_some());
         let body = match &self.root {
             mdast::Node::Root(root) => root.children.get(skipped..).unwrap_or_default(),
             _ => &[],
@@ -69,18 +120,33 @@ impl MdxDocument {
 pub(crate) struct Wrapper<'a> {
     /// The component's path, as written in the macro input.
     pub(crate) path: &'a Path,
+    /// The expression passed to the component's `meta` prop. Absent when the
+    /// component takes none.
+    pub(crate) meta: Option<TokenStream>,
 }
 
 impl Wrapper<'_> {
     /// Wraps `body` in a call to the component.
     fn wrap(&self, body: Nodes) -> Nodes {
-        // Spanned at the wrapper argument, so a wrapper that cannot take the
-        // body reports the error where the author named it.
+        // Spanned at the wrapper argument, so a component without a `meta`
+        // prop reports the error where the author named it.
         let span = self.path.span();
+        let named_args = self
+            .meta
+            .iter()
+            .map(|meta| NamedArg {
+                ident: Ident::new("meta", span),
+                colon: Colon(span),
+                value: NamedArgValue::Expr(lenient::Expr {
+                    tokens: meta.clone(),
+                    span,
+                }),
+            })
+            .collect();
         Nodes::from(vec![Node::Component(Component {
             path: self.path.clone(),
             paren_token: Paren(span),
-            named_args: Vec::new(),
+            named_args,
             children: body,
         })])
     }
@@ -106,8 +172,19 @@ mod tests {
     use crate::{input::Registry, source::MacroKind};
 
     fn document(content: &str) -> MdxDocument {
-        MdxDocument::parse(content, MacroKind::CompileMdx, Span::call_site())
+        MdxDocument::parse(content.to_owned(), MacroKind::CompileMdx, Span::call_site())
             .expect("fixture parses")
+    }
+
+    #[test]
+    fn word_count_excludes_frontmatter() {
+        let doc = document("---\ntitle: A long title here\n---\n\none two three\n");
+        assert_eq!(doc.body_word_count(), 3);
+    }
+
+    #[test]
+    fn word_count_without_frontmatter_counts_everything() {
+        assert_eq!(document("one two\n\nthree").body_word_count(), 3);
     }
 
     #[test]

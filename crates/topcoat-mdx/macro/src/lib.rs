@@ -2,13 +2,17 @@
 //!
 //! Provides the `compile_mdx!` macro that reads `.mdx` or `.md` files at compile time,
 //! parses them with `markdown-rs`, walks the mdast into `view!` AST nodes,
-//! and emits tokens.
+//! and emits tokens. Also provides `mdx_page!` for registering `.mdx` or `.md` files
+//! as page routes, and `mdx_pages!` for registering a directory of them.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod compile;
+mod diagnostics;
 mod expand;
 mod input;
+mod page;
+mod pages;
 mod source;
 
 use proc_macro::TokenStream;
@@ -35,5 +39,25 @@ pub fn compile_mdx(tokens: TokenStream) -> TokenStream {
         tokens,
         "compile_mdx! expects: [registry,] [overrides = { ... },] [wrapper = Path,] file_path",
         |input| expand::compile_mdx(&input),
+    )
+}
+
+#[doc = include_str!("../docs/mdx_page.md")]
+#[proc_macro]
+pub fn mdx_page(tokens: TokenStream) -> TokenStream {
+    run(
+        tokens,
+        "mdx_page! expects: route_path, file_path [, key = value]...",
+        expand::mdx_page,
+    )
+}
+
+#[doc = include_str!("../docs/mdx_pages.md")]
+#[proc_macro]
+pub fn mdx_pages(tokens: TokenStream) -> TokenStream {
+    run(
+        tokens,
+        "mdx_pages! expects: directory_path [, key = value]...",
+        |input| expand::mdx_pages(&input),
     )
 }

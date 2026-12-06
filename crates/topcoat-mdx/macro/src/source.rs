@@ -13,6 +13,8 @@ use syn::LitStr;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MacroKind {
     CompileMdx,
+    MdxPage,
+    MdxPages,
 }
 
 impl MacroKind {
@@ -20,6 +22,8 @@ impl MacroKind {
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::CompileMdx => "compile_mdx!",
+            Self::MdxPage => "mdx_page!",
+            Self::MdxPages => "mdx_pages!",
         }
     }
 }
@@ -55,6 +59,13 @@ impl ManifestDir {
         Ok(Self { raw, canonical })
     }
 
+    /// Whether `path`, once its symlinks are resolved, lies inside the manifest
+    /// directory.
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        path.canonicalize()
+            .is_ok_and(|resolved| resolved.starts_with(&self.canonical))
+    }
+
     /// Resolves `relative` to a file inside the manifest directory.
     ///
     /// # Errors
@@ -80,6 +91,55 @@ impl ManifestDir {
                 span,
                 format!(
                     "{} path '{relative}' escapes CARGO_MANIFEST_DIR",
+                    kind.name()
+                ),
+            ))
+        }
+    }
+
+    /// Resolves `relative` to a directory inside the manifest directory.
+    ///
+    /// The check happens before anything is enumerated, so a directory outside
+    /// the manifest is rejected without traversing it or leaking the names of
+    /// files in it through diagnostics.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error at `span` when the path is not a directory or resolves
+    /// outside the manifest directory.
+    pub(crate) fn resolve_dir(
+        &self,
+        relative: &str,
+        kind: MacroKind,
+        span: Span,
+    ) -> syn::Result<PathBuf> {
+        let joined = self.raw.join(relative);
+        if !joined.is_dir() {
+            return Err(syn::Error::new(
+                span,
+                format!(
+                    "{} directory '{relative}' does not exist (resolved: {})",
+                    kind.name(),
+                    joined.display()
+                ),
+            ));
+        }
+        let resolved = joined.canonicalize().map_err(|error| {
+            syn::Error::new(
+                span,
+                format!(
+                    "{} cannot canonicalize directory '{relative}': {error}",
+                    kind.name()
+                ),
+            )
+        })?;
+        if resolved.starts_with(&self.canonical) {
+            Ok(resolved)
+        } else {
+            Err(syn::Error::new(
+                span,
+                format!(
+                    "{} scan directory '{relative}' resolves outside CARGO_MANIFEST_DIR",
                     kind.name()
                 ),
             ))
@@ -143,11 +203,11 @@ mod tests {
     #[test]
     fn rejects_a_file_outside_the_manifest() {
         let error = manifest()
-            .resolve_file("../Cargo.toml", MacroKind::CompileMdx, Span::call_site())
+            .resolve_file("../Cargo.toml", MacroKind::MdxPage, Span::call_site())
             .expect_err("parent directory is outside the manifest");
         assert_eq!(
             error.to_string(),
-            "compile_mdx! path '../Cargo.toml' escapes CARGO_MANIFEST_DIR"
+            "mdx_page! path '../Cargo.toml' escapes CARGO_MANIFEST_DIR"
         );
     }
 
@@ -160,6 +220,30 @@ mod tests {
             error
                 .to_string()
                 .starts_with("compile_mdx! cannot resolve path 'nope.mdx'"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn rejects_a_directory_outside_the_manifest() {
+        let error = manifest()
+            .resolve_dir("..", MacroKind::MdxPages, Span::call_site())
+            .expect_err("parent directory is outside the manifest");
+        assert_eq!(
+            error.to_string(),
+            "mdx_pages! scan directory '..' resolves outside CARGO_MANIFEST_DIR"
+        );
+    }
+
+    #[test]
+    fn missing_directory_is_reported() {
+        let error = manifest()
+            .resolve_dir("no-such-dir", MacroKind::MdxPages, Span::call_site())
+            .expect_err("directory does not exist");
+        assert!(
+            error
+                .to_string()
+                .starts_with("mdx_pages! directory 'no-such-dir' does not exist"),
             "{error}"
         );
     }

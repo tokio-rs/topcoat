@@ -49,6 +49,7 @@ full = [
 	"mail",
 	"mail-smtp",
 	"mdx",
+	"mdx-frontmatter",
 	"metadata",
 	"multipart",
 	"openapi",
@@ -93,6 +94,7 @@ datastar = [
 discover = [
 	"dep:inventory",
 	"topcoat-font?/discover",
+	"topcoat-mdx-macro?/discover",
 	"topcoat-router?/discover",
 	"topcoat-router-macro?/discover",
 	"topcoat-runtime-macro?/discover",
@@ -158,6 +160,14 @@ mdx = [
 	"dep:topcoat-mdx",
 	"dep:topcoat-mdx-macro",
 	"router",
+]
+# Reading frontmatter into a type of your own. Separate from `mdx` because
+# rendering resolves frontmatter while the macro expands, on the build machine,
+# while reading it into a type happens at runtime and needs serde and both
+# format parsers in the built program.
+mdx-frontmatter = [
+	"mdx",
+	"topcoat-mdx/frontmatter",
 ]
 metadata = [
 	"dep:topcoat-metadata",

@@ -173,10 +173,11 @@ Fenced code block meta strings are parsed and attached as `data-*` attributes on
 
 ## Frontmatter
 
-Frontmatter is parsed to keep it out of the rendered output, but an expression macro has nowhere to return it.
+Frontmatter is parsed to keep it out of the rendered output, but an expression macro has nowhere to return it. Read it through [`mdx_pages!`][] and its content index instead.
 
 # File Extensions
 
 Both extensions are parsed with the same MDX grammar; the extension is a naming convention, not a parser switch. Component tags work in `.md` files too, and MDX syntax rules (such as `{/* text */}` comments) apply to both.
 
 [`mdx_components!`]: macro.mdx_components.html
+[`mdx_pages!`]: macro.mdx_pages.html

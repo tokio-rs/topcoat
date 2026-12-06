@@ -1,4 +1,4 @@
-The `mdx_components!` macro produces a component registry mapping MDX tag names to Rust component paths. It is a `macro_rules!` whose braced block is consumed by `compile_mdx!`.
+The `mdx_components!` macro produces a component registry mapping MDX tag names to Rust component paths. It is a `macro_rules!` whose braced block is consumed by `compile_mdx!`, `mdx_page!`, and `mdx_pages!`.
 
 ```text
 mdx_components! {
@@ -18,7 +18,7 @@ mdx_components! {
 
 # Usage
 
-The registry is only meaningful as an argument to an MDX macro, which reads it as tokens at compile time. Pass the invocation directly as the first argument:
+The registry is only meaningful as an argument to one of the MDX macros, which read it as tokens at compile time. Pass the invocation directly as the first argument:
 
 ```rust,no_run
 # use topcoat::{Result, context::Cx, view::View};

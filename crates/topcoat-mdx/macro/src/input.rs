@@ -1,6 +1,4 @@
-//! Parsing of the arguments to `compile_mdx!`.
-
-use std::marker::PhantomData;
+//! Parsing of the arguments to `compile_mdx!`, `mdx_page!` and `mdx_pages!`.
 
 use syn::{
     Ident, LitStr, Path as SynPath, Token,
@@ -13,8 +11,10 @@ use topcoat_mdx_grammar::walker::Tag;
 
 mod kw {
     syn::custom_keyword!(components);
+    syn::custom_keyword!(frontmatter);
     syn::custom_keyword!(mdx_components);
     syn::custom_keyword!(overrides);
+    syn::custom_keyword!(prefix);
     syn::custom_keyword!(wrapper);
 }
 
@@ -133,16 +133,16 @@ impl Parse for OverrideList {
 
 /// A `keyword = value` argument; the `=` is not kept.
 pub(crate) struct Arg<K, V> {
-    keyword: PhantomData<K>,
+    pub(crate) keyword: K,
     pub(crate) value: V,
 }
 
 impl<K: Parse, V: Parse> Parse for Arg<K, V> {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        input.parse::<K>()?;
+        let keyword = input.parse()?;
         input.parse::<Token![=]>()?;
         Ok(Self {
-            keyword: PhantomData,
+            keyword,
             value: input.parse()?,
         })
     }
@@ -154,8 +154,11 @@ impl<K: Parse + Token, V: Parse> ParseOption for Arg<K, V> {
     }
 }
 
+type ComponentsArg = Arg<kw::components, ComponentList>;
 type OverridesArg = Arg<kw::overrides, OverrideList>;
 type WrapperArg = Arg<kw::wrapper, SynPath>;
+type FrontmatterArg = Arg<kw::frontmatter, SynPath>;
+type PrefixArg = Arg<kw::prefix, LitStr>;
 
 /// Parses a `, keyword = value` argument if one follows, leaving the stream
 /// untouched otherwise.
@@ -217,12 +220,171 @@ impl Parse for CompileMdxInput {
     }
 }
 
+/// The trailing `key = value` arguments `mdx_page!` and `mdx_pages!` share.
+///
+/// Each key may appear once, in any order.
+#[derive(Default)]
+struct SharedArgs {
+    components: Option<ComponentsArg>,
+    overrides: Option<OverridesArg>,
+    wrapper: Option<WrapperArg>,
+    frontmatter: Option<FrontmatterArg>,
+}
+
+impl SharedArgs {
+    /// Parses one shared argument if the next tokens start one.
+    ///
+    /// Returns `false`, consuming nothing, when they do not.
+    fn parse_one(&mut self, input: ParseStream) -> syn::Result<bool> {
+        if ComponentsArg::peek(input) {
+            Self::set(&mut self.components, input)?;
+        } else if OverridesArg::peek(input) {
+            Self::set(&mut self.overrides, input)?;
+        } else if WrapperArg::peek(input) {
+            Self::set(&mut self.wrapper, input)?;
+        } else if FrontmatterArg::peek(input) {
+            Self::set(&mut self.frontmatter, input)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// Fills `slot`, rejecting a key that was already given.
+    fn set<T: Parse + Keyworded>(slot: &mut Option<T>, input: ParseStream) -> syn::Result<()> {
+        let arg: T = input.parse()?;
+        if slot.is_some() {
+            return Err(syn::Error::new(
+                arg.keyword_span(),
+                format!("duplicate `{}` argument", T::NAME),
+            ));
+        }
+        *slot = Some(arg);
+        Ok(())
+    }
+
+    fn registry(&mut self) -> Registry {
+        Registry {
+            components: self.components.take().map_or_default(|arg| arg.value.0),
+            overrides: self.overrides.take().map_or_default(|arg| arg.value.0),
+        }
+    }
+}
+
+/// An argument that knows how its key reads in diagnostics.
+trait Keyworded {
+    const NAME: &'static str;
+
+    fn keyword_span(&self) -> proc_macro2::Span;
+}
+
+macro_rules! keyworded {
+    ($keyword:ident, $value:ty) => {
+        impl Keyworded for Arg<kw::$keyword, $value> {
+            const NAME: &'static str = stringify!($keyword);
+
+            fn keyword_span(&self) -> proc_macro2::Span {
+                self.keyword.span
+            }
+        }
+    };
+}
+
+keyworded!(components, ComponentList);
+keyworded!(overrides, OverrideList);
+keyworded!(wrapper, SynPath);
+keyworded!(frontmatter, SynPath);
+keyworded!(prefix, LitStr);
+
+/// Input for `mdx_page!`: a route, a file, then optional `key = value`
+/// arguments.
+pub(crate) struct MdxPageInput {
+    pub(crate) route: LitStr,
+    pub(crate) file: LitStr,
+    pub(crate) registry: Registry,
+    pub(crate) wrapper: Option<SynPath>,
+    pub(crate) frontmatter: Option<SynPath>,
+}
+
+impl Parse for MdxPageInput {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let route = input.parse()?;
+        input.parse::<Token![,]>()?;
+        let file = input.parse()?;
+
+        let mut shared = SharedArgs::default();
+        while input.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+            // A trailing comma after the last argument ends the list.
+            if input.is_empty() {
+                break;
+            }
+            if !shared.parse_one(input)? {
+                return Err(input.error(
+                    "expected `overrides = { ... }`, `components = { ... }`, \
+                     `wrapper = Path`, or `frontmatter = Type`",
+                ));
+            }
+        }
+
+        Ok(Self {
+            route,
+            file,
+            registry: shared.registry(),
+            wrapper: shared.wrapper.map(|arg| arg.value),
+            frontmatter: shared.frontmatter.map(|arg| arg.value),
+        })
+    }
+}
+
+/// Input for `mdx_pages!`: a directory, then optional `key = value`
+/// arguments.
+pub(crate) struct MdxPagesInput {
+    pub(crate) directory: LitStr,
+    pub(crate) prefix: Option<LitStr>,
+    pub(crate) registry: Registry,
+    pub(crate) wrapper: Option<SynPath>,
+    pub(crate) frontmatter: Option<SynPath>,
+}
+
+impl Parse for MdxPagesInput {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let directory = input.parse()?;
+
+        let mut prefix: Option<PrefixArg> = None;
+        let mut shared = SharedArgs::default();
+        while input.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+            // A trailing comma after the last argument ends the list.
+            if input.is_empty() {
+                break;
+            }
+            if PrefixArg::peek(input) {
+                SharedArgs::set(&mut prefix, input)?;
+            } else if !shared.parse_one(input)? {
+                return Err(input.error(
+                    "expected `prefix = \"/path\"`, `components = { ... }`, \
+                     `overrides = { ... }`, `wrapper = Path`, or `frontmatter = Type`",
+                ));
+            }
+        }
+
+        Ok(Self {
+            directory,
+            prefix: prefix.map(|arg| arg.value),
+            registry: shared.registry(),
+            wrapper: shared.wrapper.map(|arg| arg.value),
+            frontmatter: shared.frontmatter.map(|arg| arg.value),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use quote::quote;
     use topcoat_mdx_grammar::walker::Tag;
 
-    use super::CompileMdxInput;
+    use super::{CompileMdxInput, MdxPageInput, MdxPagesInput};
 
     fn error_of<T: syn::parse::Parse>(tokens: proc_macro2::TokenStream) -> String {
         syn::parse2::<T>(tokens)
@@ -273,6 +435,55 @@ mod tests {
     }
 
     #[test]
+    fn mdx_page_accepts_arguments_in_any_order_with_a_trailing_comma() {
+        let input: MdxPageInput = syn::parse2(quote! {
+            "/x", "x.mdx", frontmatter = Meta, wrapper = layout, components = { A => a },
+        })
+        .unwrap();
+        assert!(input.frontmatter.is_some());
+        assert!(input.wrapper.is_some());
+        assert_eq!(input.registry.components.len(), 1);
+    }
+
+    #[test]
+    fn mdx_page_rejects_an_unknown_argument() {
+        let message = error_of::<MdxPageInput>(quote! { "/x", "x.mdx", prefix = "/p" });
+        assert!(message.starts_with("expected `overrides"), "{message}");
+    }
+
+    #[test]
+    fn duplicate_arguments_are_rejected() {
+        let message = error_of::<MdxPageInput>(quote! { "/x", "x.mdx", wrapper = a, wrapper = b });
+        assert_eq!(message, "duplicate `wrapper` argument");
+    }
+
+    #[test]
+    fn duplicate_override_tags_are_rejected() {
+        let message = error_of::<MdxPageInput>(quote! {
+            "/x", "x.mdx", overrides = { "a" => first, "p" => other, "a" => second }
+        });
+        assert_eq!(message, "duplicate override for `a`");
+        let message = error_of::<MdxPagesInput>(quote! {
+            "content", overrides = { "a" => first, "a" => second }
+        });
+        assert_eq!(message, "duplicate override for `a`");
+    }
+
+    #[test]
+    fn mdx_pages_accepts_a_prefix() {
+        let input: MdxPagesInput =
+            syn::parse2(quote! { "content", prefix = "/blog", wrapper = layout }).unwrap();
+        assert_eq!(input.prefix.unwrap().value(), "/blog");
+        assert!(input.wrapper.is_some());
+    }
+
+    #[test]
+    fn mdx_pages_rejects_an_unknown_argument() {
+        let message = error_of::<MdxPagesInput>(quote! { "content", sort = true });
+        assert!(message.starts_with("expected `prefix"), "{message}");
+    }
+
+    #[test]
     fn overrides_reject_elements_that_cannot_be_replaced() {
         for tag in ["div", "em", "H1", ""] {
             let message = error_of::<CompileMdxInput>(quote! {
@@ -288,10 +499,8 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_override_tags_are_rejected() {
-        let message = error_of::<CompileMdxInput>(quote! {
-            {}, overrides = { "a" => first, "p" => other, "a" => second }, "a.mdx"
-        });
-        assert_eq!(message, "duplicate override for `a`");
+    fn overrides_are_checked_in_mdx_page_too() {
+        let message = error_of::<MdxPageInput>(quote! { "/x", "x.mdx", overrides = { "x" => y } });
+        assert!(message.starts_with("cannot override `x`"), "{message}");
     }
 }
