@@ -289,7 +289,7 @@ mod tests {
             links,
             ..Definitions::default()
         };
-        WalkContext::new(&[], Span::call_site(), definitions)
+        WalkContext::new(&[], &[], Span::call_site(), definitions)
     }
 
     fn text(value: &str) -> MdNode {

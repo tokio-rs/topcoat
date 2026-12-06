@@ -24,8 +24,10 @@ pub use definitions::*;
 pub use tag::*;
 
 /// Context threaded through the walker so element handlers can look up
-/// element overrides, resolve references and report diagnostics.
+/// registered components, resolve references and report diagnostics.
 pub struct WalkContext<'a> {
+    /// Component registry: tag-name to Rust path pairs.
+    components: &'a [(String, Path)],
     /// HTML element override registry: tag-name to Rust path pairs.
     /// A tag registered here is emitted as a `Node::Component` instead of a
     /// `Node::Element`.
@@ -48,11 +50,17 @@ pub struct WalkContext<'a> {
 }
 
 impl<'a> WalkContext<'a> {
-    /// Creates a context with the given overrides and the definitions found
+    /// Creates a context with the given registries and the definitions found
     /// by [`Definitions::collect`].
     #[must_use]
-    pub fn new(overrides: &'a [(Tag, Path)], span: Span, definitions: Definitions) -> Self {
+    pub fn new(
+        components: &'a [(String, Path)],
+        overrides: &'a [(Tag, Path)],
+        span: Span,
+        definitions: Definitions,
+    ) -> Self {
         Self {
+            components,
             overrides,
             span,
             definitions,
@@ -62,16 +70,24 @@ impl<'a> WalkContext<'a> {
         }
     }
 
-    /// Creates a context with no overrides or definitions.
+    /// Creates a context with no components, overrides or definitions.
     #[must_use]
     pub fn empty() -> Self {
-        Self::new(&[], Span::call_site(), Definitions::default())
+        Self::new(&[], &[], Span::call_site(), Definitions::default())
     }
 
-    /// Creates a context with the given overrides and no definitions.
+    /// Creates a context with the given registries and no definitions.
     #[cfg(test)]
-    pub(crate) fn with_overrides(overrides: &'a [(Tag, Path)]) -> Self {
-        Self::new(overrides, Span::call_site(), Definitions::default())
+    pub(crate) fn with_registry(
+        components: &'a [(String, Path)],
+        overrides: &'a [(Tag, Path)],
+    ) -> Self {
+        Self::new(
+            components,
+            overrides,
+            Span::call_site(),
+            Definitions::default(),
+        )
     }
 
     /// Walks `body`, then appends the footnote section when the document
@@ -99,6 +115,13 @@ impl<'a> WalkContext<'a> {
     /// Records a diagnostic for the macro layer to report.
     fn report(&self, message: impl Into<String>) {
         self.errors.borrow_mut().push(message.into());
+    }
+
+    /// The path of the component registered under `name`.
+    fn component_path(&self, name: &str) -> Option<&'a Path> {
+        self.components
+            .iter()
+            .find_map(|(tag, path)| (tag == name).then_some(path))
     }
 
     /// The path of the component that replaces HTML element `tag`.
@@ -159,7 +182,12 @@ pub(crate) fn mdx_to_view(
     let root = markdown::to_mdast(mdx_content, &crate::parse::get_parse_options())?;
     let nodes = match root {
         mdast::Node::Root(root) => {
-            let walk_ctx = WalkContext::new(ctx.overrides, ctx.span, Definitions::collect(&root));
+            let walk_ctx = WalkContext::new(
+                ctx.components,
+                ctx.overrides,
+                ctx.span,
+                Definitions::collect(&root),
+            );
             let Walked { nodes, mut errors } = walk_ctx.walk(&root.children);
             ctx.errors.borrow_mut().append(&mut errors);
             nodes
@@ -216,6 +244,10 @@ fn walk_heading(ctx: &WalkContext, heading: &mdast::Heading) -> Node {
 }
 
 /// Walks a single mdast node into zero or more view `Node`s.
+#[expect(
+    clippy::match_same_arms,
+    reason = "the empty arms document why each node renders nothing"
+)]
 pub(crate) fn walk_node(ctx: &WalkContext, node: &mdast::Node) -> Vec<Node> {
     match node {
         mdast::Node::Root(r) => walk_nodes(ctx, &r.children).into_vec(),
@@ -260,20 +292,26 @@ pub(crate) fn walk_node(ctx: &WalkContext, node: &mdast::Node) -> Vec<Node> {
         mdast::Node::LinkReference(lr) => vec![node::walk_link_reference(ctx, lr)],
         mdast::Node::ImageReference(ir) => vec![node::walk_image_reference(ctx, ir)],
         mdast::Node::FootnoteReference(fr) => vec![node::walk_footnote_reference(ctx, fr)],
+        mdast::Node::MdxJsxFlowElement(el) => jsx::walk_jsx_element(ctx, el).into_iter().collect(),
+        mdast::Node::MdxJsxTextElement(el) => {
+            jsx::walk_jsx_text_element(ctx, el).into_iter().collect()
+        }
         // Nodes that produce no output:
         // - Html: never produced, html_flow and html_text are off in get_parse_options()
+        // - MdxjsEsm: JavaScript expressions, not Rust-deserializable
         // - Definition: a declaration, resolved through ctx.definitions instead
         // - FootnoteDefinition: rendered at document end, not inline
-        //
         //
         // Handled elsewhere:
         // - TableRow, TableCell: handled internally by walk_table
         //
         // Not yet supported:
+        // - MdxFlowExpression, MdxTextExpression: MDX expressions
         // - InlineMath, Math: LaTeX math, not enabled in parse options
-        mdast::Node::Html(_) | mdast::Node::Definition(_) | mdast::Node::FootnoteDefinition(_) => {
-            Vec::new()
-        }
+        mdast::Node::Html(_)
+        | mdast::Node::MdxjsEsm(_)
+        | mdast::Node::Definition(_)
+        | mdast::Node::FootnoteDefinition(_) => Vec::new(),
         _ => Vec::new(),
     }
 }
@@ -297,9 +335,15 @@ mod tests {
     // ---- WalkContext ----
 
     #[test]
-    fn context_looks_up_overrides() {
+    fn context_looks_up_components_and_overrides() {
+        let components = [(
+            "Callout".to_string(),
+            syn::parse_quote!(components::callout),
+        )];
         let overrides = [(Tag::A, syn::parse_quote!(components::link))];
-        let ctx = WalkContext::with_overrides(&overrides);
+        let ctx = WalkContext::with_registry(&components, &overrides);
+        assert!(ctx.component_path("Callout").is_some());
+        assert!(ctx.component_path("callout").is_none());
         assert!(ctx.override_path(Tag::A).is_some());
         assert!(ctx.override_path(Tag::P).is_none());
     }
@@ -367,16 +411,11 @@ mod tests {
 
     #[test]
     fn walk_appends_the_footnote_section_and_collects_errors() {
-        let root =
-            root_of("Text[^1]\n\n> [gone]: https://example.com\n\n[text][gone]\n\n[^1]: Note");
-        let ctx = WalkContext::new(&[], Span::call_site(), Definitions::collect(&root));
+        let root = root_of("Text[^1]\n\n<Nope />\n\n[^1]: Note");
+        let ctx = WalkContext::new(&[], &[], Span::call_site(), Definitions::collect(&root));
         let walked = ctx.walk(&root.children);
-        assert_eq!(
-            walked.nodes.len(),
-            4,
-            "paragraph, quote, paragraph and footnote section"
-        );
-        assert_eq!(walked.errors, ["unknown reference link target: 'gone'"]);
+        assert_eq!(walked.nodes.len(), 2, "paragraph plus footnote section");
+        assert_eq!(walked.errors, ["unknown component 'Nope'"]);
     }
 
     // ---- mdx_to_view ----
@@ -391,19 +430,14 @@ mod tests {
     #[test]
     fn mdx_to_view_appends_footnotes_and_forwards_errors() {
         let ctx = WalkContext::empty();
-        let view = mdx_to_view(
-            &ctx,
-            "Text[^1]\n\n> [gone]: https://example.com\n\n[text][gone]\n\n[^1]: Note",
-        )
-        .expect("should parse");
-        assert_eq!(
-            view.nodes.len(),
-            4,
-            "paragraph, quote, paragraph and footnote section"
-        );
-        assert_eq!(
-            *ctx.errors.borrow(),
-            ["unknown reference link target: 'gone'"]
-        );
+        let view = mdx_to_view(&ctx, "Text[^1]\n\n<Nope />\n\n[^1]: Note").expect("should parse");
+        assert_eq!(view.nodes.len(), 2, "paragraph plus footnote section");
+        assert_eq!(*ctx.errors.borrow(), ["unknown component 'Nope'"]);
+    }
+
+    #[test]
+    fn mdx_to_view_reports_parse_errors() {
+        let ctx = WalkContext::empty();
+        assert!(mdx_to_view(&ctx, "<div></span>").is_err());
     }
 }

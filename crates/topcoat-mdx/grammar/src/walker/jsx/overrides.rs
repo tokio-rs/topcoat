@@ -136,7 +136,7 @@ mod tests {
     #[test]
     fn element_or_override_replaces_registered_tag() {
         let registry = overrides(&[(Tag::P, "components::custom_p")]);
-        let ctx = WalkContext::with_overrides(&registry);
+        let ctx = WalkContext::with_registry(&[], &registry);
         let children = Nodes::from(vec![text_node("hi")]);
         let node = element_or_override(&ctx, Tag::P, Attributes::default(), children);
         assert!(component_named(&node, "custom_p"));
@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn void_element_or_override_hit_and_miss() {
         let registry = overrides(&[(Tag::Hr, "components::custom_hr")]);
-        let ctx = WalkContext::with_overrides(&registry);
+        let ctx = WalkContext::with_registry(&[], &registry);
         let hit = void_element_or_override(&ctx, Tag::Hr, Attributes::default());
         assert!(component_named(&hit, "custom_hr"));
 
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn attributes_become_typed_props() {
         let registry = overrides(&[(Tag::A, "components::custom_link")]);
-        let ctx = WalkContext::with_overrides(&registry);
+        let ctx = WalkContext::with_registry(&[], &registry);
         let attributes = with_attributes(vec![
             create_attribute("href", "https://example.com").expect("valid key"),
             create_attribute("tabindex", "3").expect("valid key"),
@@ -237,7 +237,7 @@ mod tests {
                 continue;
             }
             let registry = overrides(&[(tag, "components::custom")]);
-            let ctx = WalkContext::with_overrides(&registry);
+            let ctx = WalkContext::with_registry(&[], &registry);
             let nodes = walk_markdown(&ctx, content);
             assert!(
                 any_node(&nodes, &|n| component_named(n, "custom")),
@@ -269,7 +269,7 @@ mod tests {
     #[test]
     fn override_for_another_tag_does_not_apply() {
         let registry = overrides(&[(Tag::A, "components::custom_link")]);
-        let ctx = WalkContext::with_overrides(&registry);
+        let ctx = WalkContext::with_registry(&[], &registry);
         let nodes = walk_markdown(&ctx, "# No override here");
         assert!(matches!(nodes.as_ref(), [n] if is_element(n, "h1")));
     }
@@ -277,7 +277,7 @@ mod tests {
     #[test]
     fn cell_override_keeps_the_table_element() {
         let registry = overrides(&[(Tag::Th, "components::header_cell")]);
-        let ctx = WalkContext::with_overrides(&registry);
+        let ctx = WalkContext::with_registry(&[], &registry);
         let nodes = walk_markdown(&ctx, "| A |\n|---|\n| 1 |");
         assert!(any_node(&nodes, &|n| is_element(n, "table")));
         assert!(any_node(&nodes, &|n| is_element(n, "td")));
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn unsafe_link_ignores_the_link_override() {
         let registry = overrides(&[(Tag::A, "components::custom_link")]);
-        let ctx = WalkContext::with_overrides(&registry);
+        let ctx = WalkContext::with_registry(&[], &registry);
         let nodes = walk_markdown(&ctx, "[xss](javascript:alert(1))");
         assert!(!any_node(&nodes, &|n| matches!(n, Node::Component(_))));
         assert!(any_node(&nodes, &|n| is_element(n, "span")));
@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn override_receives_the_heading_id() {
         let registry = overrides(&[(Tag::H1, "components::heading")]);
-        let ctx = WalkContext::with_overrides(&registry);
+        let ctx = WalkContext::with_registry(&[], &registry);
         let nodes = walk_markdown(&ctx, "# Hello World");
         let [Node::Component(component)] = nodes.as_ref() else {
             panic!("expected one component");
