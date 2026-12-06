@@ -213,6 +213,9 @@ mod tests {
         (Tag::Ul, "- item"),
         (Tag::Ol, "1. item"),
         (Tag::Li, "- item"),
+        (Tag::Table, "| A |\n|---|\n| 1 |"),
+        (Tag::Th, "| A |\n|---|\n| 1 |"),
+        (Tag::Td, "| A |\n|---|\n| 1 |"),
         (Tag::A, "[link](https://example.com)"),
         (Tag::Img, "![alt text](photo.png)"),
         // "***" rather than "---" to avoid frontmatter ambiguity.
@@ -221,11 +224,7 @@ mod tests {
 
     #[test]
     fn every_overridable_tag_is_exercised() {
-        let tables = [Tag::Table, Tag::Th, Tag::Td];
-        for tag in Tag::OVERRIDABLE
-            .into_iter()
-            .filter(|tag| !tables.contains(tag))
-        {
+        for tag in Tag::OVERRIDABLE {
             assert!(TAGS.iter().any(|&(covered, _)| covered == tag), "{tag}");
         }
     }
@@ -273,6 +272,16 @@ mod tests {
         let ctx = WalkContext::with_overrides(&registry);
         let nodes = walk_markdown(&ctx, "# No override here");
         assert!(matches!(nodes.as_ref(), [n] if is_element(n, "h1")));
+    }
+
+    #[test]
+    fn cell_override_keeps_the_table_element() {
+        let registry = overrides(&[(Tag::Th, "components::header_cell")]);
+        let ctx = WalkContext::with_overrides(&registry);
+        let nodes = walk_markdown(&ctx, "| A |\n|---|\n| 1 |");
+        assert!(any_node(&nodes, &|n| is_element(n, "table")));
+        assert!(any_node(&nodes, &|n| is_element(n, "td")));
+        assert!(!any_node(&nodes, &|n| is_element(n, "th")));
     }
 
     #[test]

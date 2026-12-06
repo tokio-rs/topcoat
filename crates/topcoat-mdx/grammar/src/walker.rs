@@ -40,6 +40,9 @@ pub struct WalkContext<'a> {
     /// Error messages collected during the walk, returned by
     /// [`WalkContext::finish`].
     errors: RefCell<Vec<String>>,
+    /// Footnote identifiers in first-reference order (GFM spec), filled during
+    /// the walk and used to number the footnote section at the document end.
+    footnote_order: RefCell<Vec<String>>,
     /// Ids already given to headings.
     heading_ids: HeadingIds,
 }
@@ -54,6 +57,7 @@ impl<'a> WalkContext<'a> {
             span,
             definitions,
             errors: RefCell::new(Vec::new()),
+            footnote_order: RefCell::new(Vec::new()),
             heading_ids: HeadingIds::default(),
         }
     }
@@ -70,15 +74,18 @@ impl<'a> WalkContext<'a> {
         Self::new(overrides, Span::call_site(), Definitions::default())
     }
 
-    /// Walks `body` into view nodes.
+    /// Walks `body`, then appends the footnote section when the document
+    /// referenced any footnote.
     ///
     /// The diagnostics collected on the way come back with the nodes, in the
     /// order they were found. The macro layer turns each into a compile
     /// error.
     #[must_use]
     pub fn walk(self, body: &[mdast::Node]) -> Walked {
+        let mut nodes = walk_nodes(&self, body).into_vec();
+        nodes.extend(node::walk_footnote_section(&self));
         Walked {
-            nodes: walk_nodes(&self, body),
+            nodes: nodes.into(),
             errors: self.errors.into_inner(),
         }
     }
@@ -104,7 +111,7 @@ impl<'a> WalkContext<'a> {
 
 /// The outcome of [`WalkContext::walk`].
 pub struct Walked {
-    /// The document body as view nodes.
+    /// The document body as view nodes, footnote section included.
     pub nodes: Nodes,
     /// One message per problem found, in document order.
     pub errors: Vec<String>,
@@ -137,8 +144,8 @@ impl HeadingIds {
 
 /// Parses MDX and walks it into a `View`.
 ///
-/// Two passes: first the definitions are collected from the root, then the
-/// remaining nodes are walked with them. Errors found
+/// Two passes: first the definitions and footnote definitions are collected
+/// from the root, then the remaining nodes are walked with them. Errors found
 /// during the walk are added to `ctx.errors`.
 ///
 /// # Errors
@@ -209,10 +216,6 @@ fn walk_heading(ctx: &WalkContext, heading: &mdast::Heading) -> Node {
 }
 
 /// Walks a single mdast node into zero or more view `Node`s.
-#[expect(
-    clippy::match_same_arms,
-    reason = "the empty arms document why each node renders nothing"
-)]
 pub(crate) fn walk_node(ctx: &WalkContext, node: &mdast::Node) -> Vec<Node> {
     match node {
         mdast::Node::Root(r) => walk_nodes(ctx, &r.children).into_vec(),
@@ -252,12 +255,25 @@ pub(crate) fn walk_node(ctx: &WalkContext, node: &mdast::Node) -> Vec<Node> {
         mdast::Node::Code(c) => vec![node::walk_code_block(ctx, c)],
         mdast::Node::List(l) => vec![node::walk_list(ctx, l)],
         mdast::Node::ListItem(li) => vec![node::walk_list_item(ctx, li)],
+        mdast::Node::Table(t) => vec![node::walk_table(ctx, t)],
+        mdast::Node::Delete(d) => vec![node::walk_delete(ctx, d)],
         mdast::Node::LinkReference(lr) => vec![node::walk_link_reference(ctx, lr)],
         mdast::Node::ImageReference(ir) => vec![node::walk_image_reference(ctx, ir)],
+        mdast::Node::FootnoteReference(fr) => vec![node::walk_footnote_reference(ctx, fr)],
         // Nodes that produce no output:
         // - Html: never produced, html_flow and html_text are off in get_parse_options()
         // - Definition: a declaration, resolved through ctx.definitions instead
-        mdast::Node::Html(_) | mdast::Node::Definition(_) => Vec::new(),
+        // - FootnoteDefinition: rendered at document end, not inline
+        //
+        //
+        // Handled elsewhere:
+        // - TableRow, TableCell: handled internally by walk_table
+        //
+        // Not yet supported:
+        // - InlineMath, Math: LaTeX math, not enabled in parse options
+        mdast::Node::Html(_) | mdast::Node::Definition(_) | mdast::Node::FootnoteDefinition(_) => {
+            Vec::new()
+        }
         _ => Vec::new(),
     }
 }
@@ -350,11 +366,16 @@ mod tests {
     }
 
     #[test]
-    fn walk_returns_nodes_and_collects_errors() {
-        let root = root_of("> [gone]: https://example.com\n\n[text][gone]");
+    fn walk_appends_the_footnote_section_and_collects_errors() {
+        let root =
+            root_of("Text[^1]\n\n> [gone]: https://example.com\n\n[text][gone]\n\n[^1]: Note");
         let ctx = WalkContext::new(&[], Span::call_site(), Definitions::collect(&root));
         let walked = ctx.walk(&root.children);
-        assert_eq!(walked.nodes.len(), 2);
+        assert_eq!(
+            walked.nodes.len(),
+            4,
+            "paragraph, quote, paragraph and footnote section"
+        );
         assert_eq!(walked.errors, ["unknown reference link target: 'gone'"]);
     }
 
@@ -368,11 +389,18 @@ mod tests {
     }
 
     #[test]
-    fn mdx_to_view_forwards_walk_errors() {
+    fn mdx_to_view_appends_footnotes_and_forwards_errors() {
         let ctx = WalkContext::empty();
-        let view = mdx_to_view(&ctx, "> [gone]: https://example.com\n\n[text][gone]")
-            .expect("should parse");
-        assert_eq!(view.nodes.len(), 2);
+        let view = mdx_to_view(
+            &ctx,
+            "Text[^1]\n\n> [gone]: https://example.com\n\n[text][gone]\n\n[^1]: Note",
+        )
+        .expect("should parse");
+        assert_eq!(
+            view.nodes.len(),
+            4,
+            "paragraph, quote, paragraph and footnote section"
+        );
         assert_eq!(
             *ctx.errors.borrow(),
             ["unknown reference link target: 'gone'"]

@@ -285,7 +285,10 @@ mod tests {
 
     fn ctx_with_other_definition() -> WalkContext<'static> {
         let links = HashMap::from([("other".to_owned(), ("https://other.com".to_owned(), None))]);
-        let definitions = Definitions { links };
+        let definitions = Definitions {
+            links,
+            ..Definitions::default()
+        };
         WalkContext::new(&[], Span::call_site(), definitions)
     }
 

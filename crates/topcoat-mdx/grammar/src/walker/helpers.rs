@@ -8,7 +8,7 @@ use topcoat_view_grammar::{
     attributes::{Attribute, AttributeKey, AttributeNode, AttributeValue, Attributes},
     view::{
         ClosingTag, Element, ElementName, HtmlIdent, HtmlIdentPart, HtmlIdentSegment,
-        HtmlIdentSeparator, Node, Nodes, OpeningTag,
+        HtmlIdentSeparator, Node, Nodes, OpeningTag, SelfClosingTag,
     },
 };
 
@@ -88,6 +88,19 @@ pub(crate) fn void_element(tag: Tag) -> Element {
 pub(crate) fn void_element_with_attrs(tag: Tag, attributes: Attributes) -> Element {
     Element::Void {
         tag: opening_tag(tag, attributes),
+    }
+}
+
+/// Constructs a self-closing element (`<tag ... />`).
+pub(crate) fn self_closing_element(tag: Tag, attributes: Attributes) -> Element {
+    Element::SelfClosing {
+        tag: SelfClosingTag {
+            lt: parse_quote!(<),
+            name: element_name(tag),
+            attributes,
+            slash: parse_quote!(/),
+            gt: parse_quote!(>),
+        },
     }
 }
 
@@ -354,6 +367,9 @@ mod tests {
         let void = void_element(Tag::Br);
         assert!(matches!(void, Element::Void { .. }));
         assert_eq!(void.name().string_name().as_deref(), Some("br"));
+        let closing = self_closing_element(Tag::Input, Attributes::default());
+        assert!(matches!(closing, Element::SelfClosing { .. }));
+        assert_eq!(closing.name().string_name().as_deref(), Some("input"));
     }
 
     // ---- CodeMeta tests ----

@@ -1,4 +1,4 @@
-//! Link and image definitions collected before the main walk.
+//! Link, image and footnote definitions collected before the main walk.
 
 use std::collections::HashMap;
 
@@ -10,10 +10,12 @@ use markdown::mdast;
 pub struct Definitions {
     /// Link and image definitions: normalized identifier to `(url, title)`.
     pub(crate) links: HashMap<String, (String, Option<String>)>,
+    /// Footnote definitions: `(identifier, children)` in document order.
+    pub(crate) footnotes: Vec<(String, Vec<mdast::Node>)>,
 }
 
 impl Definitions {
-    /// Collects the link and image definitions of `root`.
+    /// Collects the link, image and footnote definitions of `root`.
     ///
     /// Definition identifiers are normalized to lowercase per `CommonMark`
     /// case-folding rules.
@@ -31,6 +33,11 @@ impl Definitions {
                     definitions
                         .links
                         .insert(id, (d.url.clone(), d.title.clone()));
+                }
+                mdast::Node::FootnoteDefinition(f) => {
+                    definitions
+                        .footnotes
+                        .push((f.identifier.clone(), f.children.clone()));
                 }
                 _ => {}
             }
@@ -55,6 +62,7 @@ mod tests {
     #[test]
     fn finds_link_definitions() {
         let definitions = collect("[example]: https://example.com \"Example\"\n\nText");
+        assert_eq!(definitions.footnotes, []);
         assert_eq!(
             definitions.links.get("example"),
             Some(&(
@@ -70,6 +78,14 @@ mod tests {
         let definitions = collect("[MyLabel]: https://example.com");
         assert!(definitions.links.contains_key("mylabel"));
         assert!(!definitions.links.contains_key("MyLabel"));
+    }
+
+    #[test]
+    fn finds_footnote_definitions() {
+        let definitions = collect("[^1]: This is a footnote\n\nText[^1]");
+        assert_eq!(definitions.footnotes.len(), 1);
+        assert_eq!(definitions.footnotes[0].0, "1");
+        assert_ne!(definitions.footnotes[0].1, Vec::new());
     }
 
     #[test]

@@ -32,7 +32,6 @@ pub(super) fn void_or_override(ctx: &WalkContext, tag: Tag, attributes: Attribut
 }
 
 /// Reports whether `node` is an element named `tag`.
-#[cfg(test)]
 pub(super) fn is_tag(node: &Node, tag: Tag) -> bool {
     matches!(node, Node::Element(element) if element.name().string_name().as_deref() == Some(tag.as_str()))
 }
