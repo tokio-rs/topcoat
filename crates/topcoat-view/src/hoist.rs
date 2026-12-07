@@ -9,7 +9,7 @@
 //! collect each other's parts.
 
 use std::{
-    cell::RefCell,
+    cell::Cell,
     collections::HashSet,
     hash::{BuildHasherDefault, Hash, Hasher},
     mem,
@@ -26,7 +26,7 @@ use crate::{First, Formatter, Rendered, Swap, View};
 thread_local! {
     /// The collection of the view being polled on the current thread, if
     /// any.
-    static COLLECTING: RefCell<Option<Hoist>> = const { RefCell::new(None) };
+    static COLLECTING: Cell<Option<Hoist>> = const { Cell::new(None) };
 }
 
 /// The key of a part hoisted at most once per content.
@@ -122,31 +122,23 @@ impl Hoist {
     /// Runs `f` on what the view polled on the current thread collected.
     #[track_caller]
     fn current(f: impl FnOnce(&mut Collected)) {
-        COLLECTING.with(|collecting| {
-            let Ok(mut collecting) = collecting.try_borrow_mut() else {
-                panic!("hoisted a part while another part is being written");
-            };
-            let Some(hoist) = collecting.as_mut() else {
-                panic!(
-                    "no view is collecting hoisted parts: parts can only be hoisted while a \
-                     page, layout, component, or shard body runs"
-                );
-            };
-            f(hoist.collected.get_or_insert_default());
-        });
+        // The collection is taken out while `f` runs, so a part hoisted
+        // while another part is written panics instead of interleaving.
+        let Some(mut hoist) = COLLECTING.take() else {
+            panic!(
+                "no view is collecting hoisted parts: parts can only be hoisted while a \
+                 page, layout, component, or shard body runs, and not while another part \
+                 is written"
+            );
+        };
+        f(hoist.collected.get_or_insert_default());
+        COLLECTING.set(Some(hoist));
     }
 
     /// Runs `f` and adds the parts hoisted meanwhile to this collection.
     fn collecting<R>(&mut self, f: impl FnOnce() -> R) -> R {
-        let restore = RestoreCollecting {
-            outer: COLLECTING.replace(Some(mem::replace(self, Self::new()))),
-        };
-        let result = f();
-        *self = COLLECTING
-            .take()
-            .expect("the collection stays in place while it collects");
-        drop(restore);
-        result
+        let _active = ActiveHoist::start(self);
+        f()
     }
 
     /// Returns the bytes the collected parts take.
@@ -173,15 +165,28 @@ struct Collected {
     keys: HashSet<HoistKey, BuildHasherDefault<HoistKeyHasher>>,
 }
 
-/// Puts the collection of the outer view back in place on drop, also when
-/// the polled view panics.
-struct RestoreCollecting {
+/// Makes a [`Hoist`] the current thread's collection until dropped.
+///
+/// On drop, the collection moves back into its view and the outer view's
+/// collection is put back in place, also when the polled view panics.
+struct ActiveHoist<'a> {
+    hoist: &'a mut Hoist,
     outer: Option<Hoist>,
 }
 
-impl Drop for RestoreCollecting {
+impl<'a> ActiveHoist<'a> {
+    /// Moves `hoist` into place as the current thread's collection.
+    fn start(hoist: &'a mut Hoist) -> Self {
+        let outer = COLLECTING.replace(Some(mem::replace(hoist, Hoist::new())));
+        Self { hoist, outer }
+    }
+}
+
+impl Drop for ActiveHoist<'_> {
     fn drop(&mut self) {
-        COLLECTING.set(self.outer.take());
+        if let Some(hoist) = COLLECTING.replace(self.outer.take()) {
+            *self.hoist = hoist;
+        }
     }
 }
 
