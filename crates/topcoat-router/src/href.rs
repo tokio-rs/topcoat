@@ -68,11 +68,24 @@ const SEGMENT: &AsciiSet = &CONTROLS
 
 /// A [`Write`] that escapes what it is handed, so that a segment's `Display`
 /// output lands in the URL percent-encoded without being buffered first.
-struct PercentEncoded<'out>(&'out mut String);
+///
+/// It keeps track of what it was handed, so the segment can be checked
+/// without reading it back.
+struct PercentEncoded<'out> {
+    out: &'out mut dyn Write,
+    /// The bytes handed over so far.
+    len: usize,
+    /// Whether every byte handed over so far is a `.`.
+    only_dots: bool,
+}
 
 impl Write for PercentEncoded<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.0.extend(utf8_percent_encode(s, SEGMENT));
+        self.len += s.len();
+        self.only_dots &= s.bytes().all(|byte| byte == b'.');
+        for chunk in utf8_percent_encode(s, SEGMENT) {
+            self.out.write_str(chunk)?;
+        }
         Ok(())
     }
 }
@@ -124,7 +137,7 @@ where
     /// Panics if a regular parameter is not given exactly one segment, or a
     /// catch-all none: a catch-all matches at least one segment, so an empty
     /// one addresses a path its route does not serve.
-    fn fill(&self, name: &str, catch_all: bool, path: &Path, out: &mut String) {
+    fn fill(&self, name: &str, catch_all: bool, path: &Path, out: &mut dyn Write) {
         let mut segments = HrefSegments {
             out,
             name,
@@ -153,7 +166,7 @@ where
 /// [`push`](Self::push) appends one segment. The separating `/` and the
 /// escaping are written here, so a value never spells out either itself.
 pub struct HrefSegments<'out> {
-    out: &'out mut String,
+    out: &'out mut dyn Write,
     name: &'out str,
     path: &'out Path,
     count: usize,
@@ -174,19 +187,27 @@ impl HrefSegments<'_> {
     /// them does not take that meaning away, so they are rejected.
     pub fn push(&mut self, segment: &(impl Display + ?Sized)) {
         let (name, path) = (self.name, self.path);
-        let start = self.out.len();
-        self.out.push('/');
-        write!(PercentEncoded(self.out), "{segment}").unwrap();
+        let mut encoded = PercentEncoded {
+            out: &mut *self.out,
+            len: 0,
+            only_dots: true,
+        };
+        encoded
+            .out
+            .write_char('/')
+            .and_then(|()| write!(encoded, "{segment}"))
+            .expect("a segment's `Display` implementation failed");
 
-        let rendered = &self.out[start + 1..];
+        let len = encoded.len;
         assert!(
-            !rendered.is_empty(),
+            len > 0,
             "parameter \"{name}\" in `{path}` was given an empty segment"
         );
         assert!(
-            !matches!(rendered, "." | ".."),
-            "parameter \"{name}\" in `{path}` was given \"{rendered}\", which \
-             addresses another path instead of filling a segment"
+            !(encoded.only_dots && len <= 2),
+            "parameter \"{name}\" in `{path}` was given \"{}\", which \
+             addresses another path instead of filling a segment",
+            &".."[..len]
         );
         self.count += 1;
     }
@@ -259,7 +280,11 @@ pub trait HrefParams {
     /// for, a parameter given two arguments, or an argument that fills its
     /// parameter with the wrong number of segments. Panics as well if a
     /// segment renders to nothing, `.`, or `..`.
-    fn assign(&self, path: &Path, out: &mut String);
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if writing to `out` fails.
+    fn assign(&self, path: &Path, out: &mut impl Write) -> fmt::Result;
 }
 
 /// Generates the `HrefParams` impl for a tuple of arguments, each given as its
@@ -275,17 +300,18 @@ macro_rules! impl_href_params_tuples {
         where
             $($param: HrefParam<$value>,)*
         {
-            fn assign(&self, path: &Path, out: &mut String) {
+            fn assign(&self, path: &Path, out: &mut impl Write) -> fmt::Result {
                 let ($($param,)*) = self;
-                let start = out.len();
                 let mut filled = 0;
+                let mut wrote_segment = false;
 
                 for segment in path.segments() {
                     let (name, catch_all) = match segment {
                         PathSegment::Group(_) => continue,
                         PathSegment::Static(segment) => {
-                            out.push('/');
-                            out.push_str(segment);
+                            out.write_char('/')?;
+                            out.write_str(segment)?;
+                            wrote_segment = true;
                             continue;
                         }
                         PathSegment::Param(name) => (name, false),
@@ -295,6 +321,7 @@ macro_rules! impl_href_params_tuples {
                         if <$param as HrefParam<$value>>::NAME == name {
                             $param.fill(name, catch_all, path, out);
                             filled += 1;
+                            wrote_segment = true;
                             continue;
                         }
                     )*
@@ -308,9 +335,10 @@ macro_rules! impl_href_params_tuples {
 
                 // A path with no URL segments, like the root or a group-only
                 // path, still addresses `/`.
-                if out.len() == start {
-                    out.push('/');
+                if !wrote_segment {
+                    out.write_char('/')?;
                 }
+                Ok(())
             }
         }
     };
@@ -374,14 +402,20 @@ pub trait HrefQueries {
     /// # Panics
     ///
     /// Panics if an item does not serialize to a URL query string.
-    fn assign(&self, out: &mut String);
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if writing to `out` fails.
+    fn assign(&self, out: &mut impl Write) -> fmt::Result;
 }
 
 /// The empty tuple: no query was specified, and nothing is appended.
 impl HrefQueries for () {
     const SPECIFIED: bool = false;
 
-    fn assign(&self, _out: &mut String) {}
+    fn assign(&self, _out: &mut impl Write) -> fmt::Result {
+        Ok(())
+    }
 }
 
 /// Generates the `HrefQueries` impl for a non-empty tuple of query items
@@ -398,14 +432,19 @@ macro_rules! impl_href_queries_tuples {
         {
             const SPECIFIED: bool = true;
 
-            fn assign(&self, out: &mut String) {
+            fn assign(&self, out: &mut impl Write) -> fmt::Result {
                 let ($($ty,)+) = self;
+                // The items are serialized into a string first: the
+                // serializer only writes to strings, and an item that
+                // serializes to nothing must take back its separator.
+                let mut query = String::new();
                 let mut separator = '?';
                 $(
-                    if write_query($ty, separator, out) {
+                    if write_query($ty, separator, &mut query) {
                         separator = '&';
                     }
                 )+
+                out.write_str(&query)
             }
         }
     };
@@ -581,19 +620,38 @@ where
     #[must_use]
     pub fn resolve(&self, cx: &Cx) -> String {
         let mut buf = String::with_capacity(URL_CAPACITY);
+        self.write_to(cx, &mut buf)
+            .expect("the fragment's `Display` implementation failed");
+        buf
+    }
+
+    /// Writes the URL into `out`.
+    ///
+    /// The URL renders in the [`UrlForm`] set on this href, or the form
+    /// registered on `cx` when none is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if writing to `out` fails, or the fragment's
+    /// [`Display`] implementation does.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the parameters do not line up with the target's path, or a
+    /// query item does not serialize to a URL query string.
+    fn write_to(&self, cx: &Cx, out: &mut impl Write) -> fmt::Result {
         match self.url_form.unwrap_or_else(|| url_form(cx)) {
-            UrlForm::Absolute => buf += base_url(cx).as_str(),
+            UrlForm::Absolute => out.write_str(base_url(cx).as_str())?,
             UrlForm::Relative => {}
         }
 
-        self.params.assign(self.target.path(cx), &mut buf);
-        self.queries.assign(&mut buf);
+        self.params.assign(self.target.path(cx), out)?;
+        self.queries.assign(out)?;
 
         if let Some(fragment) = &self.fragment {
-            write!(buf, "#{fragment}").unwrap();
+            write!(out, "#{fragment}")?;
         }
-
-        buf
+        Ok(())
     }
 
     /// Returns whether this href points at the page the current request is
@@ -652,7 +710,9 @@ where
         let uri = uri(cx);
 
         let mut path = String::new();
-        self.params.assign(self.target.path(cx), &mut path);
+        self.params
+            .assign(self.target.path(cx), &mut path)
+            .expect("writing to a string cannot fail");
         if uri.path() != path {
             return false;
         }
@@ -661,7 +721,9 @@ where
         }
 
         let mut query = String::new();
-        self.queries.assign(&mut query);
+        self.queries
+            .assign(&mut query)
+            .expect("writing to a string cannot fail");
         query_pairs(query.strip_prefix('?').unwrap_or("")) == query_pairs(uri.query().unwrap_or(""))
     }
 }
@@ -675,7 +737,9 @@ where
     F: Display,
 {
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
-        f.write_str(&self.resolve(cx));
+        // The formatter escapes each piece as it is written.
+        self.write_to(cx, f)
+            .expect("the fragment's `Display` implementation failed");
     }
 }
 
@@ -693,7 +757,9 @@ where
     }
 
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
-        f.write_str(&self.resolve(cx));
+        // The formatter escapes each piece as it is written.
+        self.write_to(cx, f)
+            .expect("the fragment's `Display` implementation failed");
     }
 }
 
@@ -763,14 +829,14 @@ mod tests {
     /// Assigns `params` to `path` and returns the URL it produces.
     fn assign(path: &str, params: &impl HrefParams) -> String {
         let mut out = String::new();
-        params.assign(Path::new(path), &mut out);
+        params.assign(Path::new(path), &mut out).unwrap();
         out
     }
 
     /// Appends `queries` to an empty URL and returns the result.
     fn assign_queries(queries: &impl HrefQueries) -> String {
         let mut out = String::new();
-        queries.assign(&mut out);
+        queries.assign(&mut out).unwrap();
         out
     }
 
@@ -963,6 +1029,32 @@ mod tests {
             .resolve(&Cx::new());
 
         assert_eq!(url, "/users/42?page=2#bio");
+    }
+
+    #[tokio::test]
+    async fn escapes_the_url_for_its_position_in_a_view() {
+        use topcoat::view::{ViewExt, view};
+
+        let cx = &Cx::new();
+        let link = Href::new("/search", ())
+            .query([("q", "1"), ("page", "2")])
+            .fragment("a\"b<c");
+        let html = view! { <a href=(link)>"x"</a> }
+            .single()
+            .await
+            .unwrap()
+            .html;
+
+        let link = Href::new("/search", ())
+            .query([("q", "1"), ("page", "2")])
+            .fragment("a\"b<c");
+        let text = view! { <p>(link)</p> }.single().await.unwrap().html;
+
+        // The query separator and the fragment's quote cannot end the
+        // attribute or start a tag.
+        assert!(html.contains("?q=1&amp;page=2#a&quot;b"), "{html}");
+        assert!(!html.contains("a\"b"), "{html}");
+        assert!(text.contains("?q=1&amp;page=2#a\"b&lt;c"), "{text}");
     }
 
     #[test]
