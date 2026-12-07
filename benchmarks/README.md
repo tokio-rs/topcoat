@@ -13,7 +13,7 @@ cargo bench-web run --profile quick    # every app, every scenario, a few minute
 open benchmarks/results/latest/report.html
 ```
 
-Without Nix, the runner uses whatever is on `PATH`. It needs [oha](https://github.com/hatoo/oha) for load generation; each app lists the commands it needs in its manifest, and apps whose commands are missing are skipped with a warning. `cargo bench-web doctor` shows what is missing.
+Without Nix, the runner uses whatever is on `PATH`. It needs Linux or macOS, and [oha](https://github.com/hatoo/oha) for load generation; each app lists the commands it needs in its manifest, and apps whose commands are missing are skipped with a warning. `cargo bench-web doctor` shows what is missing.
 
 ```sh
 cargo install oha

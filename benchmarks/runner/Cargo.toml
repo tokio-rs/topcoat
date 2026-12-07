@@ -9,7 +9,7 @@ description = "Runs the cross-framework web benchmark suite in `benchmarks/`."
 name = "bench-web"
 path = "src/main.rs"
 
-[dependencies]
+[target.'cfg(unix)'.dependencies]
 anyhow.workspace = true
 brotli.workspace = true
 clap = { workspace = true, features = ["derive"] }
