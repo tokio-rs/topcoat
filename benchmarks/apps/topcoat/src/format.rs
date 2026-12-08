@@ -119,9 +119,7 @@ impl FormattedDate {
     const CAPACITY: usize = 24;
 
     /// Runs `format`, which writes the date with `time`'s formatter.
-    fn new(
-        format: impl FnOnce(&mut &mut [u8]) -> Result<usize, time::error::Format>,
-    ) -> Self {
+    fn new(format: impl FnOnce(&mut &mut [u8]) -> Result<usize, time::error::Format>) -> Self {
         let mut bytes = [0; Self::CAPACITY];
         let len = format(&mut &mut bytes[..]).expect("dates format without error");
         Self { bytes, len }
