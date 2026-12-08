@@ -34,12 +34,12 @@ pub fn internal_server_error(error: impl Into<Error>) -> InternalServerError {
 /// Construct one with [`internal_server_error`].
 #[derive(Debug, Clone)]
 pub struct InternalServerError {
-    _inner: Error,
+    inner: Error,
 }
 
 impl InternalServerError {
     fn new(inner: Error) -> Self {
-        Self { _inner: inner }
+        Self { inner }
     }
 }
 
@@ -57,8 +57,16 @@ impl std::fmt::Display for InternalServerError {
 
 impl std::error::Error for InternalServerError {}
 
+/// The client gets a generic body, so the underlying error is written to
+/// stderr; otherwise nothing records why the request failed.
 impl IntoResponse for InternalServerError {
     fn into_response(self, cx: &Cx) -> Result<Response> {
+        match (crate::request::try_method(cx), crate::request::try_uri(cx)) {
+            (Some(method), Some(uri)) => {
+                eprintln!("internal server error: {method} {uri}: {:?}", self.inner);
+            }
+            _ => eprintln!("internal server error: {:?}", self.inner),
+        }
         (StatusCode::INTERNAL_SERVER_ERROR, "internal server error").into_response(cx)
     }
 }
