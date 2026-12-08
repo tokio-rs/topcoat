@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +31,7 @@ pub struct ListingData {
     last: usize,
     /// Number of products in the whole catalog.
     product_count: usize,
-    categories: Vec<Category>,
+    categories: Arc<[Category]>,
     products: Vec<model::ProductCard>,
 }
 
@@ -58,7 +60,7 @@ async fn listing_data(query: ListingQuery) -> ServerFnResult<ListingData> {
         first: listing.first_position(),
         last: listing.last_position(),
         product_count: store.product_count(),
-        categories: store.categories().to_vec(),
+        categories: store.categories().clone(),
         products: listing.products().map(|product| store.card(product)).collect(),
     })
 }
@@ -136,7 +138,7 @@ fn listing(data: &ListingData) -> Element {
                                 }
                             }
                         }
-                        for category in &data.categories {
+                        for category in data.categories.iter() {
                             li {
                                 if slug == Some(category.slug.as_str()) {
                                     a {

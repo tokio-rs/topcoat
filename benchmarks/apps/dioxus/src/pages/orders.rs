@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +19,7 @@ const COLUMNS: [&str; 8] = [
 pub struct OrdersData {
     summary: OrderSummary,
     /// Every order, newest first.
-    orders: Vec<Order>,
+    orders: Arc<[Order]>,
 }
 
 /// Loads every order with the order totals.
@@ -26,7 +28,7 @@ async fn orders_data() -> ServerFnResult<OrdersData> {
     let store = crate::store::Store::get();
     Ok(OrdersData {
         summary: store.order_summary().clone(),
-        orders: store.orders().to_vec(),
+        orders: store.orders().clone(),
     })
 }
 
@@ -94,7 +96,7 @@ fn orders(data: &OrdersData) -> Element {
                         }
                     }
                     tbody { class: "divide-y divide-stone-100 text-stone-600",
-                        for order in &data.orders {
+                        for order in data.orders.iter() {
                             tr { class: "hover:bg-stone-50",
                                 td { class: "px-4 py-3 font-medium text-stone-900", "{order.number}" }
                                 td { class: "px-4 py-3",

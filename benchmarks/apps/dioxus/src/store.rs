@@ -2,7 +2,13 @@
 
 mod listing;
 
-use std::{collections::HashMap, error::Error, fs, path::Path, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    error::Error,
+    fs,
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use serde::de::DeserializeOwned;
 
@@ -18,16 +24,17 @@ static STORE: OnceLock<Store> = OnceLock::new();
 /// The dataset with the indexes built at startup.
 ///
 /// Every lookup is a constant-time index or a slice, standing in for a database that already did
-/// the filtering, sorting and aggregation.
+/// the filtering, sorting and aggregation. Shared values are reference counted so page data can
+/// hold them without copying.
 pub struct Store {
-    categories: Vec<Category>,
+    categories: Arc<[Category]>,
     category_by_slug: HashMap<String, usize>,
-    products: Vec<Product>,
+    products: Vec<Arc<Product>>,
     product_categories: Vec<usize>,
     sorted_all: SortedIndexes,
     sorted_by_category: Vec<SortedIndexes>,
     featured: Vec<usize>,
-    orders: Vec<Order>,
+    orders: Arc<[Order]>,
     order_summary: OrderSummary,
 }
 
@@ -109,19 +116,19 @@ impl Store {
         let order_summary = OrderSummary::new(&orders);
 
         Ok(Self {
-            categories,
+            categories: categories.into(),
             category_by_slug,
-            products,
+            products: products.into_iter().map(Arc::new).collect(),
             product_categories,
             sorted_all,
             sorted_by_category,
             featured,
-            orders,
+            orders: orders.into(),
             order_summary,
         })
     }
 
-    pub fn categories(&self) -> &[Category] {
+    pub fn categories(&self) -> &Arc<[Category]> {
         &self.categories
     }
 
@@ -138,7 +145,7 @@ impl Store {
     }
 
     /// Looks up a product by id.
-    pub fn product(&self, id: u32) -> Option<&Product> {
+    pub fn product(&self, id: u32) -> Option<&Arc<Product>> {
         self.products.get((id as usize).checked_sub(1)?)
     }
 
@@ -158,12 +165,16 @@ impl Store {
 
     /// The related products of a product, in data order.
     pub fn related(&self, product: &Product) -> impl Iterator<Item = &Product> {
-        product.related.iter().filter_map(|&id| self.product(id))
+        product
+            .related
+            .iter()
+            .filter_map(|&id| self.product(id))
+            .map(|product| &**product)
     }
 
     /// The featured products, by ascending id.
     pub fn featured(&self) -> impl Iterator<Item = &Product> {
-        self.featured.iter().map(|&index| &self.products[index])
+        self.featured.iter().map(|&index| self.product_at(index))
     }
 
     /// Product indexes of a category, or of all products, in the given order.
@@ -176,7 +187,7 @@ impl Store {
     }
 
     /// All orders, newest first.
-    pub fn orders(&self) -> &[Order] {
+    pub fn orders(&self) -> &Arc<[Order]> {
         &self.orders
     }
 

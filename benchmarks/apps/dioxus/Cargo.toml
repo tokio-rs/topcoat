@@ -21,7 +21,7 @@ mimalloc = ["dep:mimalloc"]
 
 [dependencies]
 dioxus = { version = "=0.7.10", features = ["fullstack", "router"] }
-serde = { version = "1.0.228", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive", "rc"] }
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
 
 # Server only.

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +20,7 @@ const STEPPER_BUTTON: &str = "rounded-full p-2.5 text-stone-700 hover:bg-stone-1
 /// The data of a product detail page.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct DetailData {
-    product: Product,
+    product: Arc<Product>,
     category: Category,
     related: Vec<model::ProductCard>,
 }
