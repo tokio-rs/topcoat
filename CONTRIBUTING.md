@@ -36,6 +36,14 @@ cargo install --path crates/topcoat-cli
 
 Try framework changes in an example or demo. Run `topcoat dev` in an example directory to build and serve it. Examples focus on individual features, while demos show how features work together in an app.
 
+### Common setup problems
+
+From the repository root, `cargo topcoat dev -p ui` runs an example with the CLI built from the workspace; `cargo topcoat` is an alias defined in `.cargo/config.toml`. Running an example with `cargo run` panics with `no asset bundle`, because only the dev server bundles assets.
+
+`cargo fmt` on the stable toolchain prints `can't set ..., unstable features are only available in nightly channel` for options in `rustfmt.toml`. Use `cargo +nightly fmt`.
+
+Some crate `docs/` files are symlinks to the top-level `docs/` directory. With Git's default settings on Windows, they are checked out as small text files that contain the link target, and clippy reports `doc_markdown` errors in them. Enable symlinks before cloning: turn on Windows Developer Mode and set `git config --global core.symlinks true`.
+
 ## Fork and branch
 
 1. Fork the repository and clone your fork.

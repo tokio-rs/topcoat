@@ -52,4 +52,22 @@ HOST=0.0.0.0 PORT=8080 topcoat dev
 
 For ways to reduce rebuild times, see the Cargo book's [build performance chapter](https://doc.rust-lang.org/cargo/guide/build-performance.html).
 
+## Troubleshooting
+
+### `topcoat` is not found
+
+`cargo install` puts the CLI in Cargo's binary directory: `~/.cargo/bin`, or `%USERPROFILE%\.cargo\bin` on Windows. Add that directory to your `PATH`, or run `cargo topcoat` instead.
+
+### The app panics with `no asset bundle`
+
+Start the app with `topcoat dev`, not `cargo run`. The dev server bundles the app's assets, such as stylesheets and scripts, before it starts the app. `cargo run` only builds and runs the binary, so an app that loads its asset bundle panics at startup. Use `cargo run` for one-off commands such as the migrations above.
+
+### Port 3000 is already in use
+
+When another program uses port 3000, `topcoat dev` starts on the next free port and prints it, for example `port 3000 is in use; starting on port 3001 instead`. An app binary started directly fails with an "address in use" error instead. Stop the other server, or set `PORT` as shown above.
+
+### `/todos` returns 500
+
+The todo example needs its database tables. If `/todos` returns `500 internal server error`, generate and apply the migration as described in [Run the app](#run-the-app).
+
 See the [guide index](https://github.com/tokio-rs/topcoat/tree/main#learn-topcoat) for routing, components, and other features.
