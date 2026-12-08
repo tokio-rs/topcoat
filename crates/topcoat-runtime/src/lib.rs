@@ -4,7 +4,6 @@ mod arguments;
 mod bind_attribute;
 mod connection;
 mod event_handler;
-mod expr;
 #[doc(hidden)]
 pub mod internal;
 mod js;
@@ -20,13 +19,11 @@ mod shard;
 #[cfg(feature = "router")]
 mod shard_scope;
 mod signal;
-mod surrogate;
 
 pub use arguments::*;
 pub use bind_attribute::*;
 pub use connection::*;
 pub use event_handler::*;
-pub use expr::*;
 pub use js::*;
 #[cfg(feature = "router")]
 pub use layer::*;
@@ -39,7 +36,6 @@ pub use shard::*;
 #[cfg(feature = "router")]
 pub use shard_scope::*;
 pub use signal::*;
-pub use surrogate::*;
 use topcoat_asset::Asset;
 use topcoat_asset_macro::asset;
 
