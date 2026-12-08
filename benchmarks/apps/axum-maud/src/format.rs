@@ -5,6 +5,7 @@
 
 use std::{
     fmt::{self, Display, Formatter},
+    io::Cursor,
     str,
 };
 
@@ -97,10 +98,10 @@ impl DateText {
 
     /// Runs `format`, which writes the date with `time`'s formatter.
     fn new(
-        format: impl FnOnce(&mut &mut [u8]) -> Result<usize, time::error::Format>,
+        format: impl FnOnce(&mut Cursor<&mut [u8]>) -> Result<usize, time::error::Format>,
     ) -> Result<Self, fmt::Error> {
         let mut bytes = [0; Self::CAPACITY];
-        let len = format(&mut &mut bytes[..]).map_err(|_| fmt::Error)?;
+        let len = format(&mut Cursor::new(&mut bytes)).map_err(|_| fmt::Error)?;
         Ok(Self { bytes, len })
     }
 }

@@ -3,7 +3,10 @@
 //! Each value renders directly into the page as a view fragment, so
 //! formatting it does not allocate.
 
-use std::fmt::{self, Display, Write as _};
+use std::{
+    fmt::{self, Display, Write as _},
+    io::Cursor,
+};
 
 use time::{
     Date, OffsetDateTime, format_description::BorrowedFormatItem, macros::format_description,
@@ -119,9 +122,11 @@ impl FormattedDate {
     const CAPACITY: usize = 24;
 
     /// Runs `format`, which writes the date with `time`'s formatter.
-    fn new(format: impl FnOnce(&mut &mut [u8]) -> Result<usize, time::error::Format>) -> Self {
+    fn new(
+        format: impl FnOnce(&mut Cursor<&mut [u8]>) -> Result<usize, time::error::Format>,
+    ) -> Self {
         let mut bytes = [0; Self::CAPACITY];
-        let len = format(&mut &mut bytes[..]).expect("dates format without error");
+        let len = format(&mut Cursor::new(&mut bytes)).expect("dates format without error");
         Self { bytes, len }
     }
 
