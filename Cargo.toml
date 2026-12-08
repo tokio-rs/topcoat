@@ -29,7 +29,6 @@ members = [
     "crates/topcoat-router/grammar",
     "crates/topcoat-router/macro",
     "crates/topcoat-runtime",
-    "crates/topcoat-runtime/coherence",
     "crates/topcoat-runtime/grammar",
     "crates/topcoat-runtime/macro",
     "crates/topcoat-session",

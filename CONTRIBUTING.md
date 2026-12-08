@@ -77,7 +77,7 @@ yarn build
 yarn test
 ```
 
-Commit the regenerated `dist/index.js` with the source changes. The runtime also builds `dist/coherence.js`, which must be committed when it changes.
+Commit the regenerated `dist/index.js` with the source changes.
 
 The full check list, including when each command is needed, is in the [`check`](.agents/skills/check/SKILL.md) skill.
 
