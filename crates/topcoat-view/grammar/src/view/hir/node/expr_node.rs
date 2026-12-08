@@ -33,14 +33,14 @@ impl Emit for ExprNode {
                 );
                 body.child(Span::call_site(), &ident, &quote! { #ident });
             }
-            ExprKind::Attribute { opening } => {
+            ExprKind::Attribute { opening, key } => {
                 body.evaluate(quote! { let #ident = #tokens; });
                 // The closing quote follows the value.
                 let around = opening.len() + 1;
                 let value = self.kind.size_hint(&ident);
                 body.write(
                     SizeHint::Expr(quote! { #around + #value }),
-                    quote! { __f.attribute(cx, #opening, #ident); },
+                    quote! { __f.attribute(cx, #opening, #key, #ident); },
                 );
             }
             kind => {
@@ -62,9 +62,11 @@ pub(crate) enum ExprKind {
     Node,
     ElementName,
     /// The value of an attribute with a literal name. The opening is the
-    /// leading space, the name and `="` of the attribute.
+    /// leading space, the name and `="` of the attribute. The key is the
+    /// name alone.
     Attribute {
         opening: String,
+        key: String,
     },
     AttributeKey,
     AttributeValue,
@@ -140,10 +142,11 @@ mod tests {
     fn the_value_of_a_named_attribute_is_written_with_its_opening() {
         let out = rendered(ExprKind::Attribute {
             opening: " id=\"".to_owned(),
+            key: "id".to_owned(),
         });
         assert!(out.contains("let __expr0 = value ;"), "{out}");
         assert!(
-            out.contains(r#"__f . attribute (cx , " id=\"" , __expr0)"#),
+            out.contains(r#"__f . attribute (cx , " id=\"" , "id" , __expr0)"#),
             "{out}"
         );
         assert!(out.contains("Children :: new ([])"), "{out}");
@@ -187,10 +190,11 @@ mod tests {
     fn a_named_attribute_asks_for_room_for_its_opening_and_closing_quote() {
         let out = rendered(ExprKind::Attribute {
             opening: " id=\"".to_owned(),
+            key: "id".to_owned(),
         });
         assert!(
             out.contains(
-                "6usize + :: topcoat_view :: AttributeValueFragment :: size_hint (& __expr0)"
+                "6usize +:: topcoat_view :: AttributeValueFragment :: size_hint (& __expr0)"
             ),
             "{out}"
         );

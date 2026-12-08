@@ -74,8 +74,9 @@ impl Attributes {
         k: impl AttributeKeyFragment,
         v: impl AttributeValueFragment,
     ) -> Option<AttributeValue> {
-        self.map
-            .insert(AttributeKey::capture(cx, k), AttributeValue::capture(cx, v))
+        let key = AttributeKey::capture(cx, k);
+        let value = AttributeValue::capture(cx, &key, v);
+        self.map.insert(key, value)
     }
 
     /// Removes an attribute, returning its captured value if the key was
@@ -191,6 +192,42 @@ mod tests {
         let previous = attrs.insert(cx, "class", "link");
         assert!(previous.is_some());
         assert_eq!(render(cx, attrs), " class=\"link\"");
+    }
+
+    /// A value that asks for an attribute next to its own.
+    struct Live;
+
+    impl AttributeValueFragment for Live {
+        fn attribute_present(&self) -> bool {
+            true
+        }
+
+        fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+            f.write_str("on");
+        }
+
+        fn extra_attributes<K>(&self, key: &K) -> impl AttributeFragment
+        where
+            K: AttributeKeyFragment + Clone,
+        {
+            Attribute::new(("data-live:", key.clone()), "yes")
+        }
+    }
+
+    #[test]
+    fn extra_attributes_stay_with_their_value() {
+        let cx = &Cx::new();
+        let mut attrs = Attributes::new();
+        attrs.insert(cx, "hidden", Live);
+        assert_eq!(
+            render(cx, attrs.clone()),
+            " data-live:hidden=\"yes\" hidden=\"on\"",
+        );
+
+        // Replacing the value must not leave the extra attributes of the
+        // earlier one behind.
+        attrs.insert(cx, "hidden", "until-found");
+        assert_eq!(render(cx, attrs), " hidden=\"until-found\"");
     }
 
     #[test]

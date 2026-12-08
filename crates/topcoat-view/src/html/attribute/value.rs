@@ -2,7 +2,10 @@ use std::borrow::Cow;
 
 use topcoat_core::context::Cx;
 
-use crate::{ClassFragment, Formatter, HtmlContext, Rendered, Unescaped};
+use crate::{
+    Attribute, AttributeFragment, AttributeKeyFragment, ClassFragment, Formatter, HtmlContext,
+    Rendered, Unescaped,
+};
 
 /// A value that can be written as an attribute value.
 ///
@@ -46,6 +49,21 @@ pub trait AttributeValueFragment {
 
     /// Writes this attribute value.
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
+
+    /// Returns attributes to write next to the attribute that holds this
+    /// value.
+    ///
+    /// They are written before the attribute itself, and also when
+    /// [`attribute_present`](Self::attribute_present) omits it. `key` is the
+    /// key of the attribute that holds this value. The default returns none.
+    #[inline]
+    fn extra_attributes<K>(&self, key: &K) -> impl AttributeFragment
+    where
+        K: AttributeKeyFragment + Clone,
+    {
+        let _ = key;
+        None::<Attribute<K, &str>>
+    }
 }
 
 /// Implements [`AttributeValueFragment`] for a primitive and for a reference
@@ -260,12 +278,28 @@ where
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         (*self).fmt(cx, f);
     }
+
+    #[inline]
+    fn extra_attributes<K>(&self, key: &K) -> impl AttributeFragment
+    where
+        K: AttributeKeyFragment + Clone,
+    {
+        (**self).extra_attributes(key)
+    }
 }
 
 impl<T> AttributeValueFragment for Option<T>
 where
     T: AttributeValueFragment,
 {
+    #[inline]
+    fn extra_attributes<K>(&self, key: &K) -> impl AttributeFragment
+    where
+        K: AttributeKeyFragment + Clone,
+    {
+        self.as_ref().map(|value| value.extra_attributes(key))
+    }
+
     #[inline]
     fn attribute_present(&self) -> bool {
         self.as_ref()
@@ -332,22 +366,35 @@ impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12);
 ///
 /// The value is escaped when it is captured and written as is afterwards.
 /// Reusing it as an attribute value or as a class list entry preserves its
-/// output.
+/// output. Its [extra attributes](AttributeValueFragment::extra_attributes)
+/// are captured with it, for the key it was captured under.
 #[derive(Debug, Default, Clone)]
-pub struct AttributeValue(Option<String>);
+pub struct AttributeValue {
+    value: Option<String>,
+    extra: String,
+}
 
 impl AttributeValue {
-    /// Captures the text `value` writes as an attribute value.
+    /// Captures the text `value` writes as an attribute value, and the extra
+    /// attributes it asks for under `key`.
     ///
     /// The result is absent when `value` reports that its attribute should
     /// be omitted.
-    pub(crate) fn capture(cx: &Cx, value: impl AttributeValueFragment) -> Self {
-        if !value.attribute_present() {
-            return Self::absent();
+    pub(crate) fn capture<K>(cx: &Cx, key: &K, value: impl AttributeValueFragment) -> Self
+    where
+        K: AttributeKeyFragment + Clone,
+    {
+        let mut extra = Rendered::default();
+        Formatter::new(&mut extra).attributes(cx, value.extra_attributes(key));
+        let value = value.attribute_present().then(|| {
+            let mut out = Rendered::default();
+            Formatter::new(&mut out).attribute_value(cx, value);
+            out.html
+        });
+        Self {
+            value,
+            extra: extra.html,
         }
-        let mut out = Rendered::default();
-        Formatter::new(&mut out).attribute_value(cx, value);
-        Self(Some(out.html))
     }
 
     /// Returns the value that marks its attribute as absent.
@@ -357,20 +404,20 @@ impl AttributeValue {
     #[inline]
     #[must_use]
     pub fn absent() -> Self {
-        Self(None)
+        Self::default()
     }
 
     /// Returns whether the attribute holding this value should be rendered.
     #[inline]
     #[must_use]
     pub fn is_present(&self) -> bool {
-        self.0.is_some()
+        self.value.is_some()
     }
 
     /// Returns how many bytes the value takes when written.
     #[inline]
     fn len(&self) -> usize {
-        self.0.as_ref().map_or(0, String::len)
+        self.value.as_ref().map_or(0, String::len)
     }
 }
 
@@ -389,6 +436,14 @@ impl AttributeValueFragment for AttributeValue {
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         AttributeValueFragment::fmt(&self, cx, f);
     }
+
+    #[inline]
+    fn extra_attributes<K>(&self, _key: &K) -> impl AttributeFragment
+    where
+        K: AttributeKeyFragment + Clone,
+    {
+        CapturedAttributes(&self.extra)
+    }
 }
 
 impl AttributeValueFragment for &AttributeValue {
@@ -404,9 +459,32 @@ impl AttributeValueFragment for &AttributeValue {
 
     #[inline]
     fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
-        if let Some(value) = &self.0 {
+        if let Some(value) = &self.value {
             f.write_str_unescaped(value);
         }
+    }
+
+    #[inline]
+    fn extra_attributes<K>(&self, _key: &K) -> impl AttributeFragment
+    where
+        K: AttributeKeyFragment + Clone,
+    {
+        CapturedAttributes(&self.extra)
+    }
+}
+
+/// Attributes captured as markup and written as is.
+struct CapturedAttributes<'a>(&'a str);
+
+impl AttributeFragment for CapturedAttributes<'_> {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(self.0);
     }
 }
 
@@ -451,7 +529,7 @@ mod tests {
     use super::*;
 
     fn capture(value: impl AttributeValueFragment) -> AttributeValue {
-        AttributeValue::capture(&Cx::new(), value)
+        AttributeValue::capture(&Cx::new(), &"key", value)
     }
 
     /// Returns what `value` writes in attribute value position.

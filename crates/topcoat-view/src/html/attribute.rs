@@ -62,7 +62,7 @@ pub trait AttributeFragment {
 
 impl<K, V> AttributeFragment for Attribute<K, V>
 where
-    K: AttributeKeyFragment,
+    K: AttributeKeyFragment + Clone,
     V: AttributeValueFragment,
 {
     fn size_hint(&self) -> usize {
@@ -75,6 +75,7 @@ where
     }
 
     fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        self.value.extra_attributes(&self.key).fmt(cx, f);
         if self.value.attribute_present() {
             f.write_str_unescaped(" ");
             f.attribute_key(cx, self.key);
@@ -213,6 +214,60 @@ mod tests {
             Attribute::new("class", "wide"),
         );
         assert_eq!(both.size_hint(), one + two);
+    }
+
+    /// A value that asks for an attribute next to its own.
+    struct Live(bool);
+
+    impl AttributeValueFragment for Live {
+        fn attribute_present(&self) -> bool {
+            self.0
+        }
+
+        fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+            f.write_str("on");
+        }
+
+        fn extra_attributes<K>(&self, key: &K) -> impl AttributeFragment
+        where
+            K: AttributeKeyFragment + Clone,
+        {
+            Attribute::new(("data-live:", key.clone()), "yes")
+        }
+    }
+
+    #[test]
+    fn extra_attributes_are_written_before_the_attribute() {
+        assert_eq!(
+            render(Attribute::new("hidden", Live(true))),
+            " data-live:hidden=\"yes\" hidden=\"on\"",
+        );
+    }
+
+    #[test]
+    fn extra_attributes_are_written_for_an_absent_attribute() {
+        assert_eq!(
+            render(Attribute::new("hidden", Live(false))),
+            " data-live:hidden=\"yes\"",
+        );
+    }
+
+    #[test]
+    fn an_optional_value_keeps_its_extra_attributes() {
+        assert_eq!(
+            render(Attribute::new("hidden", Some(Live(false)))),
+            " data-live:hidden=\"yes\"",
+        );
+        assert_eq!(render(Attribute::new("hidden", None::<Live>)), "");
+    }
+
+    #[test]
+    fn a_literal_opening_writes_the_same_as_a_key() {
+        for present in [true, false] {
+            let mut out = Rendered::default();
+            Formatter::new(&mut out).attribute(&Cx::new(), " hidden=\"", "hidden", Live(present));
+            assert_eq!(out.html, render(Attribute::new("hidden", Live(present))));
+        }
     }
 
     #[test]

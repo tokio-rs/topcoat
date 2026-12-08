@@ -7,7 +7,7 @@ use topcoat_core::context::Cx;
 
 use crate::{
     AttributeFragment, AttributeKeyFragment, AttributeValueFragment, ElementNameFragment,
-    HtmlContext, NodeFragment, RegionId, Rendered,
+    HtmlContext, NodeFragment, RegionId, Rendered, Unescaped,
 };
 
 macro_rules! impl_write_integer {
@@ -101,16 +101,19 @@ impl<'a> Formatter<'a> {
     /// Writes a whole attribute from its literal opening and a value.
     ///
     /// The opening is the leading space, the name and `="` of the attribute,
-    /// written verbatim. Nothing is written if the value marks the attribute
-    /// as absent.
+    /// written verbatim. The key is the name alone. The attribute is not
+    /// written if the value marks it as absent. The extra attributes of the
+    /// value are written first in either case.
     #[doc(hidden)]
     #[inline]
     pub fn attribute(
         &mut self,
         cx: &Cx,
         opening: &'static str,
+        key: &'static str,
         value: impl AttributeValueFragment,
     ) {
+        self.attributes(cx, value.extra_attributes(&Unescaped::new_unchecked(key)));
         if value.attribute_present() {
             self.write_str_unescaped(opening);
             self.attribute_value(cx, value);

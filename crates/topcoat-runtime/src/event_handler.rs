@@ -25,7 +25,7 @@ where
 
 impl<K, F> AttributeFragment for EventHandler<K, F>
 where
-    K: AttributeKeyFragment,
+    K: AttributeKeyFragment + Clone,
 {
     fn size_hint(&self) -> usize {
         /// The space before the key, `="` and the closing quote.

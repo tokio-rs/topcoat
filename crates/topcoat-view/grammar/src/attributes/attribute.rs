@@ -51,8 +51,9 @@ impl LowerView for Attribute {
                         // The value decides at run time whether the attribute
                         // is present, so its opening cannot join the markup
                         // around it. It is still a single literal.
-                        let opening = format!(" {ident}=\"");
-                        builder.expr(ExprKind::Attribute { opening }, quote! { #value });
+                        let key = ident.to_string();
+                        let opening = format!(" {key}=\"");
+                        builder.expr(ExprKind::Attribute { opening, key }, quote! { #value });
                     }
                 }
             }
