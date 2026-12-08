@@ -1,9 +1,13 @@
 //! Display wrappers that format values for the storefront.
 //!
-//! Dates use the `time` crate's formatter. Money and counts are formatted by hand because the
-//! standard library has no locale-aware number formatting.
+//! Dates use the `time` crate's formatter, writing into a buffer on the stack. Money and counts
+//! are formatted by hand because the standard library has no locale-aware number formatting.
 
-use std::fmt::{self, Display, Formatter};
+use std::{
+    fmt::{self, Display, Formatter},
+    io::Cursor,
+    str,
+};
 
 use time::{
     Date, OffsetDateTime, format_description::BorrowedFormatItem, macros::format_description,
@@ -46,7 +50,7 @@ impl Display for ShortDate {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         const FORMAT: &[BorrowedFormatItem<'_>] =
             format_description!("[month repr:short] [day padding:none], [year]");
-        f.write_str(&self.0.format(FORMAT).map_err(|_| fmt::Error)?)
+        DateText::new(|out| self.0.format_into(out, FORMAT))?.fmt(f)
     }
 }
 
@@ -57,7 +61,7 @@ impl Display for ShortDateTime {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         const FORMAT: &[BorrowedFormatItem<'_>] =
             format_description!("[month repr:short] [day padding:none], [year] [hour]:[minute]");
-        f.write_str(&self.0.format(FORMAT).map_err(|_| fmt::Error)?)
+        DateText::new(|out| self.0.format_into(out, FORMAT))?.fmt(f)
     }
 }
 
@@ -67,7 +71,7 @@ pub struct IsoDate(pub Date);
 impl Display for IsoDate {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         const FORMAT: &[BorrowedFormatItem<'_>] = format_description!("[year]-[month]-[day]");
-        f.write_str(&self.0.format(FORMAT).map_err(|_| fmt::Error)?)
+        DateText::new(|out| self.0.format_into(out, FORMAT))?.fmt(f)
     }
 }
 
@@ -78,7 +82,33 @@ impl Display for IsoDateTime {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         const FORMAT: &[BorrowedFormatItem<'_>] =
             format_description!("[year]-[month]-[day]T[hour]:[minute]Z");
-        f.write_str(&self.0.format(FORMAT).map_err(|_| fmt::Error)?)
+        DateText::new(|out| self.0.format_into(out, FORMAT))?.fmt(f)
+    }
+}
+
+/// A date formatted by `time` into a buffer on the stack, so that writing it does not allocate.
+struct DateText {
+    bytes: [u8; Self::CAPACITY],
+    len: usize,
+}
+
+impl DateText {
+    /// Room for the longest format, like `Sep 30, 2026 14:05`.
+    const CAPACITY: usize = 24;
+
+    /// Runs `format`, which writes the date with `time`'s formatter.
+    fn new(
+        format: impl FnOnce(&mut Cursor<&mut [u8]>) -> Result<usize, time::error::Format>,
+    ) -> Result<Self, fmt::Error> {
+        let mut bytes = [0; Self::CAPACITY];
+        let len = format(&mut Cursor::new(&mut bytes)).map_err(|_| fmt::Error)?;
+        Ok(Self { bytes, len })
+    }
+}
+
+impl Display for DateText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(str::from_utf8(&self.bytes[..self.len]).map_err(|_| fmt::Error)?)
     }
 }
 

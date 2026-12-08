@@ -213,7 +213,7 @@ pub async fn home(cx: &Cx) -> Result<impl View> {
                                 (&category.description)
                             </p>
                             <p class="mt-4 text-xs font-medium text-stone-500">
-                                (Count(category.product_count as u64).to_string())
+                                (Count(category.product_count as u64))
                                 " products"
                             </p>
                         </a>

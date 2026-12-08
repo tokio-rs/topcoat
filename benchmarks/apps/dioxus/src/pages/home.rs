@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +17,7 @@ use crate::{
 /// The data of the home page.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct HomeData {
-    categories: Vec<Category>,
+    categories: Arc<[Category]>,
     featured: Vec<model::ProductCard>,
 }
 
@@ -24,7 +26,7 @@ pub struct HomeData {
 async fn home_data() -> ServerFnResult<HomeData> {
     let store = crate::store::Store::get();
     Ok(HomeData {
-        categories: store.categories().to_vec(),
+        categories: store.categories().clone(),
         featured: store.featured().map(|product| store.card(product)).collect(),
     })
 }
@@ -108,7 +110,7 @@ fn home(data: &HomeData) -> Element {
                 "Shop by category"
             }
             ul { class: "mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4",
-                for category in &data.categories {
+                for category in data.categories.iter() {
                     li {
                         Link {
                             to: Route::category(&category.slug),

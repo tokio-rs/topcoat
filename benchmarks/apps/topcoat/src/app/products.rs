@@ -152,7 +152,7 @@ pub async fn listing(cx: &Cx) -> Result<impl View> {
                         " to "
                         (current.last_position())
                         " of "
-                        (Count(current.total as u64).to_string())
+                        (Count(current.total as u64))
                         " products"
                     }
                 </p>
@@ -249,7 +249,7 @@ async fn sidebar_link(
                         "text-teal-700" if selected else "text-stone-400",
                     ))
                 >
-                    (Count(count as u64).to_string())
+                    (Count(count as u64))
                 </span>
             </a>
         </li>

@@ -53,7 +53,7 @@ pub async fn orders(cx: &Cx) -> Result<impl View> {
             </h1>
             <p class="mt-2 text-stone-600">
                 "All "
-                (Count(summary.count as u64).to_string())
+                (Count(summary.count as u64))
                 " orders, newest first."
             </p>
             <dl class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -110,7 +110,7 @@ pub async fn orders(cx: &Cx) -> Result<impl View> {
                                 <td
                                     class="px-4 py-3 text-right font-medium tabular-nums text-stone-900"
                                 >
-                                    (Money(order.total_cents).to_string())
+                                    (Money(order.total_cents))
                                 </td>
                             </tr>
                         }

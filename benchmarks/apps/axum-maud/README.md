@@ -40,7 +40,7 @@ PORT=8080 BENCH_THREADS=4 BENCH_COMPRESSION=on cargo run --profile benchmark --f
 
 - Components are plain functions returning `Markup`, the partials pattern from the Maud docs. Class strings are literal, and data-dependent ones come from `match` tables so Tailwind sees them.
 - The stylesheet and script are embedded with `include_str!` and served under content-hashed URLs with a one year `immutable` cache header. Hashes are 64-bit FNV-1a, computed in `build.rs`.
-- Dates are parsed into `time` types at startup, like typed database columns. Formatting happens per request with `time`'s own formatter: `Display` wrappers in `src/format.rs` call `.format()` with descriptions from `time::macros::format_description!`, such as `[month repr:short] [day padding:none], [year]`. Money and thousands separators are small hand-written `Display` impls, since Rust's standard library has no number formatting with grouping.
+- Dates are parsed into `time` types at startup, like typed database columns. Formatting happens per request with `time`'s own formatter: `Display` wrappers in `src/format.rs` call `.format_into()` with descriptions from `time::macros::format_description!`, such as `[month repr:short] [day padding:none], [year]`, writing into a small buffer on the stack instead of a new `String`. Money and thousands separators are small hand-written `Display` impls, since Rust's standard library has no number formatting with grouping.
 - The order summary (revenue, average, refunds) is computed at startup, like an aggregate query. Rows and money are still formatted per request.
 - Description paragraphs are split on blank lines per request.
 - Compression uses `CompressionLayer::new()` defaults: all four encodings, brotli at quality 4, nothing below 32 bytes.

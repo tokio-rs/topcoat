@@ -53,7 +53,7 @@ pub async fn detail(cx: &Cx) -> Result<impl View> {
     let product = current_product(cx).ok_or_not_found()?;
     let category = store.category_of(product);
     let category_link = || href!(products::listing).query(ListingLink::category(&category.slug));
-    let rating = Rating(product.rating).to_string();
+    let rating = Rating(product.rating);
     // The cart badge in the header reads the same signal.
     let cart = cart_signal(cx);
 
@@ -84,34 +84,34 @@ pub async fn detail(cx: &Cx) -> Result<impl View> {
                     <div class="mt-3 flex items-center gap-2">
                         stars(
                             filled: filled_stars(product.rating_tenths()),
-                            rating: &rating,
+                            rating: rating,
                             size: StarSize::Large
                         )
                         <span class="text-sm font-medium text-stone-900">
-                            (&rating)
+                            (rating)
                         </span>
                         <a
                             href="#reviews"
                             class="text-sm text-stone-500 underline-offset-4 hover:text-stone-900 hover:underline"
                         >
-                            (Count(product.review_count.into()).to_string())
+                            (Count(product.review_count.into()))
                             " reviews"
                         </a>
                     </div>
                     <div class="mt-6 flex flex-wrap items-baseline gap-3">
                         <p class="text-3xl font-semibold tracking-tight text-stone-900">
-                            (Money(product.price_cents.into()).to_string())
+                            (Money(product.price_cents.into()))
                         </p>
                         if let Some(compare_at) = product.compare_at_cents {
                             let saving = compare_at - product.price_cents;
                             <s class="text-lg text-stone-400">
-                                (Money(compare_at.into()).to_string())
+                                (Money(compare_at.into()))
                             </s>
                             <span
                                 class="rounded-full bg-rose-50 px-2.5 py-1 text-sm font-medium text-rose-700"
                             >
                                 "Save "
-                                (Money(saving.into()).to_string())
+                                (Money(saving.into()))
                                 " ("
                                 (saving * 100 / compare_at)
                                 "%)"
@@ -219,16 +219,16 @@ pub async fn detail(cx: &Cx) -> Result<impl View> {
                         "Customer reviews"
                     </h2>
                     <div class="mt-4 flex items-center gap-3">
-                        <p class="text-4xl font-semibold tracking-tight">(&rating)</p>
+                        <p class="text-4xl font-semibold tracking-tight">(rating)</p>
                         stars(
                             filled: filled_stars(product.rating_tenths()),
-                            rating: &rating,
+                            rating: rating,
                             size: StarSize::Large
                         )
                     </div>
                     <p class="mt-2 text-sm text-stone-600">
                         "Based on "
-                        (Count(product.review_count.into()).to_string())
+                        (Count(product.review_count.into()))
                         " reviews"
                     </p>
                     <p class="mt-1 text-sm text-stone-500">

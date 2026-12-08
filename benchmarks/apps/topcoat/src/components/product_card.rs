@@ -20,7 +20,7 @@ use crate::{
 #[component]
 pub async fn product_card(cx: &Cx, product: &Product) -> Result<impl View> {
     let category = store(cx).category_of(product);
-    let rating = Rating(product.rating).to_string();
+    let rating = Rating(product.rating);
     Ok(view! {
         <article class="group relative flex flex-col">
             product_image(product: product)
@@ -42,24 +42,24 @@ pub async fn product_card(cx: &Cx, product: &Product) -> Result<impl View> {
                 <div class="mt-2 flex items-center gap-1.5">
                     stars(
                         filled: filled_stars(product.rating_tenths()),
-                        rating: &rating,
+                        rating: rating,
                         size: StarSize::Small
                     )
                     <span class="text-xs text-stone-500">
-                        (&rating)
+                        (rating)
                         " ("
-                        (Count(product.review_count.into()).to_string())
+                        (Count(product.review_count.into()))
                         ")"
                     </span>
                 </div>
                 <div class="mt-auto flex items-end justify-between gap-2 pt-3">
                     <p class="flex items-baseline gap-2">
                         <span class="font-semibold text-stone-900">
-                            (Money(product.price_cents.into()).to_string())
+                            (Money(product.price_cents.into()))
                         </span>
                         if let Some(compare_at) = product.compare_at_cents {
                             <s class="text-sm text-stone-400">
-                                (Money(compare_at.into()).to_string())
+                                (Money(compare_at.into()))
                             </s>
                         }
                     </p>
