@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/tokio-rs/topcoat/compare/topcoat-router-v0.12.1...topcoat-router-v0.13.0) - 2026-12-08
+
+### Other
+
+- more performance improvements ([#632](https://github.com/tokio-rs/topcoat/pull/632))
+- [**breaking**] redesign view logic for big performance gains ([#626](https://github.com/tokio-rs/topcoat/pull/626))
+- *(router)* [**breaking**] arena-style router allocator and faster timers ([#620](https://github.com/tokio-rs/topcoat/pull/620))
+
 ## [0.12.1](https://github.com/tokio-rs/topcoat/compare/topcoat-router-v0.12.0...topcoat-router-v0.12.1) - 2026-11-10
 
 ### Added
