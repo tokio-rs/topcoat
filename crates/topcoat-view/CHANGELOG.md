@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/tokio-rs/topcoat/compare/topcoat-view-v0.12.1...topcoat-view-v0.13.0) - 2026-12-08
+
+### Other
+
+- more performance improvements ([#632](https://github.com/tokio-rs/topcoat/pull/632))
+- [**breaking**] redesign view logic for big performance gains ([#626](https://github.com/tokio-rs/topcoat/pull/626))
+
 ## [0.12.0](https://github.com/tokio-rs/topcoat/compare/topcoat-view-v0.11.0...topcoat-view-v0.12.0) - 2026-11-09
 
 ### Added

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/tokio-rs/topcoat/compare/topcoat-l10n-macro-v0.12.1...topcoat-l10n-macro-v0.13.0) - 2026-12-08
+
+### Other
+
+- [**breaking**] redesign view logic for big performance gains ([#626](https://github.com/tokio-rs/topcoat/pull/626))
+
 ## [0.12.0](https://github.com/tokio-rs/topcoat/compare/topcoat-l10n-macro-v0.11.0...topcoat-l10n-macro-v0.12.0) - 2026-11-09
 
 ### Added

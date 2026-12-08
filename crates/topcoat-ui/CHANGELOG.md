@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/tokio-rs/topcoat/compare/topcoat-ui-v0.12.1...topcoat-ui-v0.13.0) - 2026-12-08
+
+### Added
+
+- *(ui)* add `ui update` CLI command to merge registry updates into local changes ([#621](https://github.com/tokio-rs/topcoat/pull/621))
+
+### Fixed
+
+- *(ui)* key `view!` loops that derive per-item identities ([#611](https://github.com/tokio-rs/topcoat/pull/611))
+
+### Other
+
+- [**breaking**] redesign view logic for big performance gains ([#626](https://github.com/tokio-rs/topcoat/pull/626))
+
 ## [0.12.0](https://github.com/tokio-rs/topcoat/compare/topcoat-ui-v0.11.0...topcoat-ui-v0.12.0) - 2026-11-09
 
 ### Added
