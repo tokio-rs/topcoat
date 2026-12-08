@@ -160,4 +160,4 @@ The router stops a rewrite chain if it reaches the same method, path, and query 
 
 # Unexpected errors
 
-Any other error responds 500 without leaking its message to the client. To record a source error while keeping that behavior, wrap it in [`internal_server_error(error)`](internal_server_error) yourself.
+Any other error responds 500 without leaking its message to the client, and the router writes the request and the error to stderr. To keep a source error attached while keeping that behavior, wrap it in [`internal_server_error(error)`](internal_server_error) yourself.
