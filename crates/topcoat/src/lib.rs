@@ -44,6 +44,9 @@ pub mod l10n;
 #[cfg(feature = "mail")]
 pub mod mail;
 
+#[cfg(feature = "mdx")]
+pub mod mdx;
+
 #[cfg(feature = "metadata")]
 pub mod metadata;
 

@@ -32,6 +32,7 @@ use crate::{
 };
 
 /// The full list of attributes attached to a single tag.
+#[derive(Default)]
 pub struct Attributes {
     pub items: Vec<AttributeNode>,
 }

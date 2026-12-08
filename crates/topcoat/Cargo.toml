@@ -18,6 +18,7 @@ default = [
 	"cookie",
 	"font",
 	"icon",
+	"mdx",
 	"metadata",
 	"router",
 	"runtime",
@@ -47,6 +48,8 @@ full = [
 	"l10n-number",
 	"mail",
 	"mail-smtp",
+	"mdx",
+	"mdx-frontmatter",
 	"metadata",
 	"multipart",
 	"openapi",
@@ -91,6 +94,7 @@ datastar = [
 discover = [
 	"dep:inventory",
 	"topcoat-font?/discover",
+	"topcoat-mdx-macro?/discover",
 	"topcoat-router?/discover",
 	"topcoat-router-macro?/discover",
 	"topcoat-runtime-macro?/discover",
@@ -151,6 +155,19 @@ mail = [
 mail-smtp = [
 	"mail",
 	"topcoat-mail/smtp",
+]
+mdx = [
+	"dep:topcoat-mdx",
+	"dep:topcoat-mdx-macro",
+	"router",
+]
+# Reading frontmatter into a type of your own. Separate from `mdx` because
+# rendering resolves frontmatter while the macro expands, on the build machine,
+# while reading it into a type happens at runtime and needs serde and both
+# format parsers in the built program.
+mdx-frontmatter = [
+	"mdx",
+	"topcoat-mdx/frontmatter",
 ]
 metadata = [
 	"dep:topcoat-metadata",
@@ -237,6 +254,8 @@ topcoat-icon-macro = { workspace = true, optional = true }
 topcoat-l10n = { workspace = true, optional = true }
 topcoat-l10n-macro = { workspace = true, optional = true }
 topcoat-mail = { workspace = true, optional = true }
+topcoat-mdx = { workspace = true, optional = true }
+topcoat-mdx-macro = { workspace = true, optional = true }
 topcoat-metadata = { workspace = true, optional = true }
 topcoat-openapi = { workspace = true, optional = true }
 topcoat-router = { workspace = true, optional = true }

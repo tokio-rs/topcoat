@@ -40,6 +40,10 @@ members = [
     "crates/topcoat-view/grammar",
     "crates/topcoat-view/macro",
 
+    "crates/topcoat-mdx",
+    "crates/topcoat-mdx/grammar",
+    "crates/topcoat-mdx/macro",
+
     "examples/alpine-ajax",
     "examples/asset",
     "examples/cloudflare-worker",
@@ -69,6 +73,16 @@ members = [
     "examples/toasty-todo",
     "examples/ui",
     "examples/websocket",
+
+    "examples/mdx/simple",
+    "examples/mdx/components",
+    "examples/mdx/blog",
+    "examples/mdx/docs-site",
+    "examples/mdx/mdx-pages",
+    "examples/mdx/overrides",
+    "examples/mdx/content-index",
+    "examples/mdx/frontmatter",
+    "examples/mdx/gfm",
 
     "demos/admin",
 
@@ -153,6 +167,9 @@ topcoat-l10n = { version = "0.12.1", path = "crates/topcoat-l10n" }
 topcoat-l10n-grammar = { version = "0.12.1", path = "crates/topcoat-l10n/grammar" }
 topcoat-l10n-macro = { version = "0.12.1", path = "crates/topcoat-l10n/macro" }
 topcoat-mail = { version = "0.12.1", path = "crates/topcoat-mail" }
+topcoat-mdx = { version = "0.12.1", path = "crates/topcoat-mdx" }
+topcoat-mdx-grammar = { version = "0.12.1", path = "crates/topcoat-mdx/grammar" }
+topcoat-mdx-macro = { version = "0.12.1", path = "crates/topcoat-mdx/macro" }
 topcoat-metadata = { version = "0.12.1", path = "crates/topcoat-metadata" }
 topcoat-openapi = { version = "0.12.1", path = "crates/topcoat-openapi" }
 topcoat-router = { version = "0.12.1", path = "crates/topcoat-router" }
@@ -217,6 +234,7 @@ inventory = "0.3.24"
 ipnet = "2"
 jiff = "0.2"
 lettre = { version = "0.11", default-features = false }
+markdown = "1.0"
 matchit = "0.9"
 memchr = "2.8"
 mime_guess = "2"
@@ -233,6 +251,8 @@ schemars = "1"
 scraper = "0.29"
 self_cell = "1.3"
 serde = "1"
+serde-saphyr = "1.0"
+serde-value = "0.7"
 serde_json = "1"
 serde_path_to_error = "0.1"
 serde_urlencoded = "0.7"

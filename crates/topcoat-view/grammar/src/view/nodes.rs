@@ -12,7 +12,22 @@ use crate::view::{
 /// top-level [`View`](super::View), a [`Component`](super::Component)'s
 /// children, and any view-position template body. Owns the node list and the
 /// formatting rules for laying out siblings.
+#[derive(Default)]
 pub struct Nodes(Vec<Node>);
+
+impl Nodes {
+    /// Consumes `self` and returns the inner `Vec<Node>`.
+    #[must_use]
+    pub fn into_vec(self) -> Vec<Node> {
+        self.0
+    }
+}
+
+impl From<Vec<Node>> for Nodes {
+    fn from(nodes: Vec<Node>) -> Self {
+        Self(nodes)
+    }
+}
 
 impl Deref for Nodes {
     type Target = [Node];
