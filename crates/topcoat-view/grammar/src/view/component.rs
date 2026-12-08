@@ -38,7 +38,7 @@ pub struct NamedArg {
 }
 
 /// The value of a [`NamedArg`]. Either a plain Rust expression, which ends at
-/// the next `,`, or a `$(...)` runtime expression.
+/// the next `,`, or the same marked with `#[client]` as a runtime expression.
 #[derive(Clone)]
 pub enum NamedArgValue {
     Expr(lenient::Expr),
@@ -227,11 +227,15 @@ mod tests {
 
     #[test]
     fn parses_runtime_named_arg() {
-        let component = parse(r"button(label: $(ok))");
-        assert_eq!(component.named_args.len(), 1);
+        let component = parse(r"button(label: #[client] count.get() + 1, size: 2)");
+        assert_eq!(component.named_args.len(), 2);
         assert!(matches!(
             component.named_args[0].value,
             NamedArgValue::Runtime(_),
+        ));
+        assert!(matches!(
+            component.named_args[1].value,
+            NamedArgValue::Expr(_),
         ));
     }
 

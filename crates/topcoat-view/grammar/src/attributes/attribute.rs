@@ -38,7 +38,7 @@ impl LowerView for Attribute {
                 self.value.lower(builder);
                 builder.str_unescaped("\"");
             }
-            AttributeValue::Expr(_) => {
+            AttributeValue::Expr(_) | AttributeValue::Runtime(_) => {
                 let value = &self.value;
                 match &self.key {
                     key @ AttributeKey::Expr(_) => {
@@ -78,7 +78,7 @@ impl LowerAttribute for Attribute {
                 HtmlContext::AttributeValue.escape(&lit.value(), &mut escaped);
                 quote! { #topcoat_view::Unescaped::new_unchecked(#escaped) }
             }
-            value @ AttributeValue::Expr(_) => quote! { #value },
+            value @ (AttributeValue::Expr(_) | AttributeValue::Runtime(_)) => quote! { #value },
         };
         builder.insert(key, value);
     }

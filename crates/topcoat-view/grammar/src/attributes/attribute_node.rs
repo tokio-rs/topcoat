@@ -3,7 +3,7 @@ use topcoat_core_grammar::common::ParseOption;
 
 use crate::{
     attributes::{
-        Attribute, AttributeNodes, AttributeSpread, BindAttribute, EventHandler,
+        Attribute, AttributeNodes, AttributeSpread, EventHandler,
         hir::{AttributeBuilder, LowerAttribute},
     },
     template::{
@@ -18,7 +18,6 @@ use crate::{
 pub enum AttributeNode {
     Attribute(Attribute),
     Spread(AttributeSpread),
-    BindAttribute(Box<BindAttribute>),
     EventHandler(EventHandler),
     If(Box<TemplateIf<AttributeNodes>>),
     Local(TemplateLocal),
@@ -40,7 +39,6 @@ impl LowerView for AttributeNode {
         match self {
             Self::Attribute(inner) => LowerView::lower(inner, builder),
             Self::Spread(inner) => LowerView::lower(inner, builder),
-            Self::BindAttribute(inner) => LowerView::lower(inner.as_ref(), builder),
             Self::EventHandler(inner) => LowerView::lower(inner, builder),
             Self::If(inner) => LowerView::lower(inner.as_ref(), builder),
             Self::Local(inner) => LowerView::lower(inner, builder),
@@ -58,7 +56,6 @@ impl LowerAttribute for AttributeNode {
         match self {
             Self::Attribute(inner) => LowerAttribute::lower(inner, builder),
             Self::Spread(inner) => LowerAttribute::lower(inner, builder),
-            Self::BindAttribute(inner) => LowerAttribute::lower(inner.as_ref(), builder),
             Self::EventHandler(inner) => LowerAttribute::lower(inner, builder),
             Self::If(inner) => LowerAttribute::lower(inner.as_ref(), builder),
             Self::Local(inner) => LowerAttribute::lower(inner, builder),
@@ -94,8 +91,6 @@ impl Parse for AttributeNode {
             Self::Match(input.parse()?)
         } else if TemplateBlock::<AttributeNodes>::peek(input) {
             Self::Block(input.parse()?)
-        } else if BindAttribute::peek(input) {
-            Self::BindAttribute(input.parse()?)
         } else if EventHandler::peek(input) {
             Self::EventHandler(input.parse()?)
         } else if AttributeSpread::peek(input) {
@@ -114,7 +109,6 @@ impl ParseOption for AttributeNode {
     fn peek(input: ParseStream) -> bool {
         Attribute::peek(input)
             || AttributeSpread::peek(input)
-            || BindAttribute::peek(input)
             || EventHandler::peek(input)
             || TemplateIf::<AttributeNodes>::peek(input)
             || TemplateLocal::peek(input)
@@ -132,7 +126,6 @@ impl topcoat_core_grammar::common::pretty::PrettyPrint for AttributeNode {
         match self {
             Self::Attribute(inner) => inner.pretty_print(printer),
             Self::Spread(inner) => inner.pretty_print(printer),
-            Self::BindAttribute(inner) => inner.pretty_print(printer),
             Self::EventHandler(inner) => inner.pretty_print(printer),
             Self::If(inner) => inner.pretty_print(printer),
             Self::Local(inner) => inner.pretty_print(printer),
@@ -157,19 +150,15 @@ mod tests {
     fn dispatches_each_variant() {
         assert!(matches!(parse(r#"foo="bar""#), AttributeNode::Attribute(_)));
         assert!(matches!(
-            parse(r":foo=(bar)"),
-            AttributeNode::BindAttribute(_),
-        ));
-        assert!(matches!(
-            parse(r":foo=$(bar)"),
-            AttributeNode::BindAttribute(_),
+            parse(r"foo=(#[client] bar)"),
+            AttributeNode::Attribute(_),
         ));
         assert!(matches!(
             parse(r"@foo=(bar)"),
             AttributeNode::EventHandler(_),
         ));
         assert!(matches!(
-            parse(r"@foo=$(bar)"),
+            parse(r"@foo=(#[client] bar)"),
             AttributeNode::EventHandler(_),
         ));
         assert!(matches!(

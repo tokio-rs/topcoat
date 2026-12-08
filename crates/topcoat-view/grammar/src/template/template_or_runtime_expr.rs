@@ -3,19 +3,19 @@ use quote::{ToTokens, quote};
 use syn::parse::{Parse, ParseStream};
 use topcoat_core_grammar::common::{ParseOption, lenient, paths::topcoat_runtime};
 
-use crate::template::RuntimeExpr;
+use crate::template::RuntimeExprParen;
 
 /// An expression that can either be emitted directly or wrapped for runtime use.
 #[derive(Debug, PartialEq)]
 pub enum TemplateOrRuntimeExpr {
     Template(lenient::ExprParen),
-    Runtime(RuntimeExpr),
+    Runtime(RuntimeExprParen),
 }
 
 impl Parse for TemplateOrRuntimeExpr {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let lookahead = input.lookahead1();
-        if RuntimeExpr::peek(input) {
+        if RuntimeExprParen::peek(input) {
             Ok(Self::Runtime(input.parse()?))
         } else if lenient::ExprParen::peek(input) {
             Ok(Self::Template(input.parse()?))
@@ -27,7 +27,7 @@ impl Parse for TemplateOrRuntimeExpr {
 
 impl ParseOption for TemplateOrRuntimeExpr {
     fn peek(input: ParseStream) -> bool {
-        RuntimeExpr::peek(input) || lenient::ExprParen::peek(input)
+        RuntimeExprParen::peek(input) || lenient::ExprParen::peek(input)
     }
 }
 
@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn parses_runtime_expr() {
         assert!(matches!(
-            syn::parse_str::<TemplateOrRuntimeExpr>("$(value)").unwrap(),
+            syn::parse_str::<TemplateOrRuntimeExpr>("(#[client] value)").unwrap(),
             TemplateOrRuntimeExpr::Runtime(_),
         ));
     }
@@ -87,10 +87,10 @@ mod tests {
 
     #[test]
     fn runtime_expr_tokens_wrap_expression() {
-        let expr = syn::parse_str::<TemplateOrRuntimeExpr>("$(value + 1)").unwrap();
+        let expr = syn::parse_str::<TemplateOrRuntimeExpr>("(#[client] value + 1)").unwrap();
         assert_eq!(
             expr.to_token_stream().to_string(),
-            quote! { #topcoat_runtime_macro::expr! { value + 1 } }.to_string(),
+            quote! { #topcoat_runtime_macro::client_expr! { value + 1 } }.to_string(),
         );
     }
 }

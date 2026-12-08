@@ -1,6 +1,4 @@
-use super::{
-    Attribute, AttributeNode, AttributeNodes, AttributeSpread, BindAttribute, EventHandler,
-};
+use super::{Attribute, AttributeNode, AttributeNodes, AttributeSpread, EventHandler};
 use crate::template::{
     TemplateBlock, TemplateBreak, TemplateContinue, TemplateElse, TemplateForLoop, TemplateIf,
     TemplateLocal, TemplateMatch,
@@ -17,10 +15,6 @@ pub trait Visit<'ast> {
 
     fn visit_spread(&mut self, node: &'ast AttributeSpread) {
         visit_spread(self, node);
-    }
-
-    fn visit_bind_attribute(&mut self, node: &'ast BindAttribute) {
-        visit_bind_attribute(self, node);
     }
 
     fn visit_event_handler(&mut self, node: &'ast EventHandler) {
@@ -64,7 +58,6 @@ pub fn visit_node<'ast>(visit: &mut (impl Visit<'ast> + ?Sized), node: &'ast Att
     match node {
         AttributeNode::Attribute(inner) => visit.visit_attribute(inner),
         AttributeNode::Spread(inner) => visit.visit_spread(inner),
-        AttributeNode::BindAttribute(inner) => visit.visit_bind_attribute(inner),
         AttributeNode::EventHandler(inner) => visit.visit_event_handler(inner),
         AttributeNode::If(inner) => visit.visit_if(inner),
         AttributeNode::Local(inner) => visit.visit_local(inner),
@@ -79,12 +72,6 @@ pub fn visit_node<'ast>(visit: &mut (impl Visit<'ast> + ?Sized), node: &'ast Att
 pub fn visit_attribute<'ast>(_visit: &mut (impl Visit<'ast> + ?Sized), _node: &'ast Attribute) {}
 
 pub fn visit_spread<'ast>(_visit: &mut (impl Visit<'ast> + ?Sized), _node: &'ast AttributeSpread) {}
-
-pub fn visit_bind_attribute<'ast>(
-    _visit: &mut (impl Visit<'ast> + ?Sized),
-    _node: &'ast BindAttribute,
-) {
-}
 
 pub fn visit_event_handler<'ast>(
     _visit: &mut (impl Visit<'ast> + ?Sized),

@@ -8,7 +8,7 @@ use topcoat_core_grammar::common::{ParseOption, lenient};
 
 use crate::{
     template::{
-        MatchArmBody, RuntimeExpr, TemplateBlock, TemplateBreak, TemplateContinue, TemplateIf,
+        MatchArmBody, RuntimeExprParen, TemplateBlock, TemplateBreak, TemplateContinue, TemplateIf,
         TemplateLocal, TemplateMatch,
     },
     view::{
@@ -25,7 +25,7 @@ pub enum Node {
     Element(Box<Element>),
     Component(Component),
     Expr(lenient::ExprParen),
-    RuntimeExpr(RuntimeExpr),
+    RuntimeExpr(RuntimeExprParen),
     If(Box<TemplateIf<Nodes>>),
     Local(TemplateLocal),
     ForLoop(ForLoop),
@@ -79,10 +79,10 @@ impl Parse for Node {
             Self::DocumentType(input.parse()?)
         } else if Element::peek(input) {
             Self::Element(input.parse()?)
+        } else if RuntimeExprParen::peek(input) {
+            Self::RuntimeExpr(input.parse()?)
         } else if lenient::ExprParen::peek(input) {
             Self::Expr(input.parse()?)
-        } else if RuntimeExpr::peek(input) {
-            Self::RuntimeExpr(input.parse()?)
         } else if TemplateIf::<Nodes>::peek(input) {
             Self::If(input.parse()?)
         } else if TemplateLocal::peek(input) {
@@ -160,6 +160,7 @@ mod tests {
         assert!(matches!(parse("<br>"), Node::Element(_)));
         assert!(matches!(parse("foo()"), Node::Component(_)));
         assert!(matches!(parse("(value)"), Node::Expr(_)));
+        assert!(matches!(parse("(#[client] value)"), Node::RuntimeExpr(_)));
         assert!(matches!(parse(r#"if a { "x" }"#), Node::If(_)));
         assert!(matches!(parse(r"let a = 1;"), Node::Local(_)));
         assert!(matches!(parse(r"for x in xs { (x) }"), Node::ForLoop(_)));

@@ -4,7 +4,6 @@ mod attribute_node;
 mod attribute_nodes;
 mod attribute_spread;
 mod attribute_value;
-mod bind_attribute;
 mod event_handler;
 pub(crate) mod hir;
 mod visitor;
@@ -17,7 +16,6 @@ pub use attribute_node::*;
 pub use attribute_nodes::*;
 pub use attribute_spread::*;
 pub use attribute_value::*;
-pub use bind_attribute::*;
 pub use event_handler::*;
 use proc_macro2::{Span, TokenStream};
 use quote::ToTokens;
@@ -129,13 +127,6 @@ impl<'ast> Visit<'ast> for DynamicAttributesVisitor {
         }
     }
 
-    fn visit_bind_attribute(&mut self, node: &'ast BindAttribute) {
-        // Dynamic keys cannot be checked at build time.
-        if node.key.is_expr() {
-            self.dynamic = true;
-        }
-    }
-
     fn visit_event_handler(&mut self, node: &'ast EventHandler) {
         // Dynamic keys cannot be checked at build time.
         if node.key.is_expr() {
@@ -190,12 +181,6 @@ impl<'ast> Visit<'ast> for DuplicateAttributesVisitor {
     fn visit_attribute(&mut self, node: &'ast Attribute) {
         if let Some(ident) = node.key.as_ident() {
             self.register(ident.to_string(), ident.span());
-        }
-    }
-
-    fn visit_bind_attribute(&mut self, node: &'ast BindAttribute) {
-        if let Some(ident) = node.key.as_ident() {
-            self.register(format!(":{ident}"), ident.span());
         }
     }
 
@@ -292,11 +277,11 @@ mod tests {
 
     #[test]
     fn collects_sibling_nodes_in_order() {
-        let attrs = parse(r#"class="button" id=(id) :value=$(value) @input="handle()""#);
+        let attrs = parse(r#"class="button" id=(id) value=(#[client] value) @input="handle()""#);
         assert_eq!(attrs.items.len(), 4);
         assert!(matches!(attrs.items[0], AttributeNode::Attribute(_)));
         assert!(matches!(attrs.items[1], AttributeNode::Attribute(_)));
-        assert!(matches!(attrs.items[2], AttributeNode::BindAttribute(_)));
+        assert!(matches!(attrs.items[2], AttributeNode::Attribute(_)));
         assert!(matches!(attrs.items[3], AttributeNode::EventHandler(_)));
     }
 
@@ -324,12 +309,6 @@ mod tests {
     #[should_panic(expected = "duplicate attribute `dup-attr`")]
     fn errors_on_duplicate_attribute() {
         let _ = parse(r#"not-dup="5" dup-attr="6" dup-attr="7" another="8""#);
-    }
-
-    #[test]
-    #[should_panic(expected = "duplicate attribute `:dup-attr`")]
-    fn errors_on_duplicate_bind_attribute() {
-        let _ = parse(r":not-dup=(()) :dup-attr=(()) :dup-attr=(()) :another=(())");
     }
 
     #[test]

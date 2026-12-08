@@ -97,10 +97,10 @@ mod tests {
 
     #[test]
     fn collects_mixed_node_kinds() {
-        let nodes = parse(r#"class="x" :value=(v) @click="alert()""#);
+        let nodes = parse(r#"class="x" value=(#[client] v) @click="alert()""#);
         assert_eq!(nodes.len(), 3);
         assert!(matches!(nodes[0], AttributeNode::Attribute(_)));
-        assert!(matches!(nodes[1], AttributeNode::BindAttribute(_)));
+        assert!(matches!(nodes[1], AttributeNode::Attribute(_)));
         assert!(matches!(nodes[2], AttributeNode::EventHandler(_)));
     }
 }

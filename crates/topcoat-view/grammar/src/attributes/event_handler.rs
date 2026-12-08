@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// The value attached to an [`EventHandler`]. Either a Rust expression
-/// (`(expr)` or `$(expr)`) compiled to a handler, or a string literal holding
+/// (`(expr)` or `(#[client] expr)`) compiled to a handler, or a string literal holding
 /// raw JavaScript that runs on the event.
 pub enum EventHandlerValue {
     Expr(Box<TemplateOrRuntimeExpr>),
@@ -55,7 +55,8 @@ impl topcoat_core_grammar::common::pretty::PrettyPrint for EventHandlerValue {
     }
 }
 
-/// An `@name=(expr)`, `@name=$(expr)`, or `@name="js"` attribute: a DOM event handler.
+/// An `@name=(expr)`, `@name=(#[client] expr)`, or `@name="js"` attribute: a
+/// DOM event handler.
 pub struct EventHandler {
     pub at: Token![@],
     pub key: AttributeKey,
@@ -179,7 +180,7 @@ mod tests {
 
     #[test]
     fn parses_runtime_expr_value() {
-        let handler = parse("@click=$(handler)");
+        let handler = parse("@click=(#[client] handler)");
         let EventHandlerValue::Expr(expr) = &handler.value else {
             panic!("expected expression value");
         };
