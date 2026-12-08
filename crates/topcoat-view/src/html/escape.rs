@@ -1,8 +1,4 @@
-use core::fmt;
-
 use memchr::{memchr2, memchr3};
-
-use crate::Formatter;
 
 /// The position in an HTML document that a dynamic value is written into.
 ///
@@ -44,11 +40,38 @@ pub enum HtmlContext {
 }
 
 impl HtmlContext {
-    /// Returns a writer that makes everything written to it safe for this
-    /// context before appending it to `f`.
+    /// Appends `s` to `out`, escaped or validated for this context.
+    ///
+    /// # Panics
+    ///
+    /// Panics in the ident contexts ([`AttributeKey`](Self::AttributeKey),
+    /// [`ElementName`](Self::ElementName)) when `s` contains a character
+    /// that could break out of the identifier, since HTML has no escape
+    /// mechanism there.
     #[inline]
-    pub fn writer<'a, 'b>(self, f: &'a mut Formatter<'b>) -> HtmlWriter<'a, 'b> {
-        HtmlWriter { context: self, f }
+    #[track_caller]
+    pub fn escape(self, s: &str, out: &mut String) {
+        match self {
+            Self::Unescaped => out.push_str(s),
+            Self::Text => Self::escape_text(s, out),
+            Self::AttributeValue => Self::escape_attribute_value(s, out),
+            Self::Comment => Self::escape_comment(s, out),
+            Self::AttributeKey | Self::ElementName => self.validate_ident(s, out),
+        }
+    }
+
+    /// Returns roughly how many bytes `s` takes once it is written in this
+    /// context.
+    ///
+    /// Escaping can make a string longer, so the contexts that escape leave
+    /// some room for it.
+    #[inline]
+    #[must_use]
+    pub const fn size_hint(self, s: &str) -> usize {
+        match self {
+            Self::Unescaped | Self::AttributeKey | Self::ElementName => s.len(),
+            Self::Text | Self::AttributeValue | Self::Comment => s.len() + s.len() / 8,
+        }
     }
 
     /// Returns `true` if byte `b` can terminate or corrupt an identifier and
@@ -98,14 +121,14 @@ const ATTRIBUTE_VALUE_ESCAPES: EscapeTable = escape_table([(b'&', "&amp;"), (b'"
 const COMMENT_ESCAPES: EscapeTable =
     escape_table([(b'&', "&amp;"), (b'>', "&gt;"), (b'"', "&quot;")]);
 
-/// Generates a write method specialized for one escaping context: a dedicated
-/// search for its escapable bytes and a dedicated lookup table, with no
-/// context dispatch anywhere in the loop.
-macro_rules! impl_write_escaped {
+/// Generates an escape method specialized for one escaping context: a
+/// dedicated search for its escapable bytes and a dedicated lookup table,
+/// with no context dispatch anywhere in the loop.
+macro_rules! impl_escape {
     ($(#[$doc:meta])* $method:ident, $memchr:ident($($needle:literal),+), $table:ident) => {
         $(#[$doc])*
         #[inline]
-        fn $method(&mut self, s: &str) {
+        fn $method(s: &str, out: &mut String) {
             let bytes = s.as_bytes();
             let mut start = 0;
 
@@ -114,149 +137,76 @@ macro_rules! impl_write_escaped {
             while let Some(offset) = $memchr($($needle,)+ &bytes[start..]) {
                 // Copy the ordinary run preceding the special in one shot.
                 let special = start + offset;
-                self.f.write_str(&s[start..special]);
+                out.push_str(&s[start..special]);
 
                 // Emit the whole run of consecutive specials from the lookup
                 // table, so the search runs once per run rather than once per
                 // byte.
                 let mut end = special;
                 while let Some(escape) = bytes.get(end).and_then(|&b| $table[b as usize]) {
-                    self.f.write_str(escape);
+                    out.push_str(escape);
                     end += 1;
                 }
                 start = end;
             }
 
-            self.f.write_str(&s[start..]);
+            out.push_str(&s[start..]);
         }
     };
 }
 
-/// A writer created by [`HtmlContext::writer`] that makes everything written
-/// to it safe for its context before appending it to the underlying
-/// [`Formatter`].
-///
-/// The inherent methods mirror [`fmt::Write`], which the writer also
-/// implements for use with `write!`.
-pub struct HtmlWriter<'a, 'b> {
-    context: HtmlContext,
-    f: &'a mut Formatter<'b>,
-}
-
-impl HtmlWriter<'_, '_> {
-    /// Writes `s`, escaped or validated for this writer's context.
-    ///
-    /// # Panics
-    ///
-    /// Panics in the ident contexts ([`AttributeKey`](HtmlContext::AttributeKey),
-    /// [`ElementName`](HtmlContext::ElementName)) when `s` contains a
-    /// character that could break out of the identifier, since HTML has no
-    /// escape mechanism there.
-    #[track_caller]
-    pub fn write_str(&mut self, s: &str) {
-        match self.context {
-            HtmlContext::Unescaped => self.f.write_str(s),
-            HtmlContext::Text => self.write_text_escaped(s),
-            HtmlContext::AttributeValue => self.write_attribute_value_escaped(s),
-            HtmlContext::Comment => self.write_comment_escaped(s),
-            HtmlContext::AttributeKey | HtmlContext::ElementName => self.write_ident(s),
-        }
-    }
-
-    /// Writes a single character, escaped or validated for this writer's
-    /// context.
-    ///
-    /// # Panics
-    ///
-    /// Panics in the ident contexts when `c` could break out of the
-    /// identifier, like [`write_str`](Self::write_str).
-    #[track_caller]
-    pub fn write_char(&mut self, c: char) {
-        let table = match self.context {
-            HtmlContext::Unescaped => return self.f.write_char(c),
-            HtmlContext::Text => &TEXT_ESCAPES,
-            HtmlContext::AttributeValue => &ATTRIBUTE_VALUE_ESCAPES,
-            HtmlContext::Comment => &COMMENT_ESCAPES,
-            HtmlContext::AttributeKey | HtmlContext::ElementName => {
-                assert!(
-                    !u8::try_from(c).is_ok_and(HtmlContext::forbidden_in_ident),
-                    "invalid {}: forbidden character {c:?}",
-                    self.context.description(),
-                );
-                return self.f.write_char(c);
-            }
-        };
-        // A `char` casts to its code point; anything past the table passes
-        // through untouched.
-        match table.get(c as usize).copied().flatten() {
-            Some(escape) => self.f.write_str(escape),
-            None => self.f.write_char(c),
-        }
-    }
-
-    impl_write_escaped!(
-        /// Writes `s` escaped for text node content.
-        write_text_escaped,
+impl HtmlContext {
+    impl_escape!(
+        /// Appends `s` escaped for text node content.
+        escape_text,
         memchr3(b'&', b'<', b'>'),
         TEXT_ESCAPES
     );
 
-    impl_write_escaped!(
-        /// Writes `s` escaped for a double-quoted attribute value.
-        write_attribute_value_escaped,
+    impl_escape!(
+        /// Appends `s` escaped for a double-quoted attribute value.
+        escape_attribute_value,
         memchr2(b'&', b'"'),
         ATTRIBUTE_VALUE_ESCAPES
     );
 
-    impl_write_escaped!(
-        /// Writes `s` escaped for a comment payload.
-        write_comment_escaped,
+    impl_escape!(
+        /// Appends `s` escaped for a comment payload.
+        escape_comment,
         memchr3(b'&', b'>', b'"'),
         COMMENT_ESCAPES
     );
 
-    /// Writes `s` verbatim after checking that every byte is allowed in an
+    /// Appends `s` verbatim after checking that every byte is allowed in an
     /// ident context, panicking otherwise.
     #[track_caller]
-    fn write_ident(&mut self, s: &str) {
+    fn validate_ident(self, s: &str, out: &mut String) {
         // A branchless fold with no early exit, so the scan can vectorize.
         // The happy path has to visit every byte anyway; only the failure
         // path pays for the second scan in `panic_invalid_ident`.
-        let invalid = s.bytes().fold(false, |invalid, b| {
-            invalid | HtmlContext::forbidden_in_ident(b)
-        });
+        let invalid = s
+            .bytes()
+            .fold(false, |invalid, b| invalid | Self::forbidden_in_ident(b));
         if invalid {
             self.panic_invalid_ident(s);
         }
-        self.f.write_str(s);
+        out.push_str(s);
     }
 
     /// Panics with the first forbidden character in `s`.
     #[cold]
     #[track_caller]
-    fn panic_invalid_ident(&self, s: &str) -> ! {
+    fn panic_invalid_ident(self, s: &str) -> ! {
         let position = s
             .bytes()
-            .position(HtmlContext::forbidden_in_ident)
+            .position(Self::forbidden_in_ident)
             .expect("an invalid ident contains a forbidden byte");
         // Forbidden bytes are ASCII, so the byte is the character.
         let c = s.as_bytes()[position] as char;
         panic!(
             "invalid {} {s:?}: forbidden character {c:?}",
-            self.context.description(),
+            self.description(),
         );
-    }
-}
-
-impl fmt::Write for HtmlWriter<'_, '_> {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        HtmlWriter::write_str(self, s);
-        Ok(())
-    }
-
-    fn write_char(&mut self, c: char) -> fmt::Result {
-        HtmlWriter::write_char(self, c);
-        Ok(())
     }
 }
 
@@ -266,22 +216,36 @@ mod tests {
 
     fn write(context: HtmlContext, s: &str) -> String {
         let mut buf = String::new();
-        let mut f = Formatter::new(&mut buf);
-        context.writer(&mut f).write_str(s);
+        context.escape(s, &mut buf);
         buf
     }
 
-    fn write_char(context: HtmlContext, c: char) -> String {
-        let mut buf = String::new();
-        let mut f = Formatter::new(&mut buf);
-        context.writer(&mut f).write_char(c);
-        buf
+    #[test]
+    fn the_size_hint_is_exact_where_nothing_is_escaped() {
+        for context in [
+            HtmlContext::Unescaped,
+            HtmlContext::AttributeKey,
+            HtmlContext::ElementName,
+        ] {
+            assert_eq!(context.size_hint("data-state"), "data-state".len());
+        }
+    }
+
+    #[test]
+    fn the_size_hint_leaves_room_where_text_is_escaped() {
+        let text = "Tom & Jerry, a story of cat and mouse";
+        for context in [
+            HtmlContext::Text,
+            HtmlContext::AttributeValue,
+            HtmlContext::Comment,
+        ] {
+            assert!(context.size_hint(text) >= write(context, text).len());
+        }
     }
 
     #[test]
     fn unescaped_passthrough() {
         assert_eq!(write(HtmlContext::Unescaped, "<b>&\"'</b>"), "<b>&\"'</b>");
-        assert_eq!(write_char(HtmlContext::Unescaped, '<'), "<");
     }
 
     #[test]
@@ -366,13 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn text_write_char() {
-        assert_eq!(write_char(HtmlContext::Text, '<'), "&lt;");
-        assert_eq!(write_char(HtmlContext::Text, '"'), "\"");
-        assert_eq!(write_char(HtmlContext::Text, 'é'), "é");
-    }
-
-    #[test]
     fn attribute_value_escapes_amp_and_quote() {
         assert_eq!(
             write(HtmlContext::AttributeValue, "a=\"b\" & c"),
@@ -391,12 +348,6 @@ mod tests {
     #[test]
     fn attribute_value_run_of_consecutive_specials() {
         assert_eq!(write(HtmlContext::AttributeValue, "x&\"y"), "x&amp;&quot;y");
-    }
-
-    #[test]
-    fn attribute_value_write_char() {
-        assert_eq!(write_char(HtmlContext::AttributeValue, '"'), "&quot;");
-        assert_eq!(write_char(HtmlContext::AttributeValue, '<'), "<");
     }
 
     #[test]
@@ -479,22 +430,5 @@ mod tests {
     #[should_panic(expected = "invalid element name")]
     fn element_name_rejects_control() {
         write(HtmlContext::ElementName, "di\nv");
-    }
-
-    #[test]
-    #[should_panic(expected = "invalid attribute key")]
-    fn ident_write_char_rejects_forbidden() {
-        write_char(HtmlContext::AttributeKey, '=');
-    }
-
-    #[test]
-    fn fmt_write_goes_through_context() {
-        use core::fmt::Write;
-
-        let tag = "<tag>";
-        let mut buf = String::new();
-        let mut f = Formatter::new(&mut buf);
-        write!(HtmlContext::Text.writer(&mut f), "a {tag} b").unwrap();
-        assert_eq!(buf, "a &lt;tag&gt; b");
     }
 }

@@ -1,17 +1,19 @@
-use std::{
-    future::poll_fn,
-    io,
-    pin::{Pin, pin},
-    sync::Arc,
-    task::Poll,
-};
+use std::{io, sync::Arc, task::Poll};
 
 use tokio::sync::oneshot;
 use topcoat::{
     Result,
     context::{ContextMap, Cx},
-    view::{SuspenseMode, View, ViewFirst, ViewSwap, component, emit, live, suspense, view},
+    view::{SuspenseMode, View, component, emit, live, suspense, view},
 };
+
+// The test files are also built together as one crate, which then loads
+// this module once per file.
+#[allow(clippy::duplicate_mod)]
+#[path = "root/mod.rs"]
+mod root;
+
+use root::{Root, first, next_swap, poll_first_once};
 
 /// Renders the label the channel delivers, or fails with its error.
 #[component]
@@ -20,30 +22,16 @@ async fn slow(cx: &Cx, rx: oneshot::Receiver<Result<&'static str>>) -> Result<im
     Ok(view! { <i>(label)</i> })
 }
 
-/// Polls `view` for its first content.
-async fn first<V: View>(view: &mut Pin<&mut V>) -> Result<ViewFirst> {
-    poll_fn(|cx| view.as_mut().poll_first(cx)).await
-}
-
-/// Polls for initial content once and returns the result, including `Pending`.
-async fn poll_first_once<V: View>(view: &mut Pin<&mut V>) -> Poll<Result<ViewFirst>> {
-    poll_fn(|cx| Poll::Ready(view.as_mut().poll_first(cx))).await
-}
-
 /// Returns whether a boundary with this context and mode shows its fallback
 /// while the child is pending.
 async fn streams_fallback(cx: &Cx, mode: Option<SuspenseMode>) -> bool {
     let (_tx, rx) = oneshot::channel();
-    let mut view = pin!(view! {
-        suspense(
-            fallback: view! { <p>"loading"</p> },
-            mode: mode,
-            slow(rx: rx)
-        )
+    let mut view = Root::new(view! {
+        suspense(fallback: view! { <p>"loading"</p> }, mode: mode, slow(rx: rx))
     });
     match poll_first_once(&mut view).await {
         Poll::Ready(first) => {
-            let html = first.unwrap().content.render(cx);
+            let html = first.unwrap().html;
             assert!(html.contains("<p>loading</p>"), "{html}");
             true
         }
@@ -51,16 +39,11 @@ async fn streams_fallback(cx: &Cx, mode: Option<SuspenseMode>) -> bool {
     }
 }
 
-/// Polls `view` for its next swap.
-async fn next_swap<V: View>(view: &mut Pin<&mut V>) -> Result<Option<ViewSwap>> {
-    poll_fn(|cx| view.as_mut().poll_swap(cx)).await
-}
-
 #[tokio::test]
 async fn suspense_shows_the_fallback_until_the_child_is_ready() {
     let cx = &Cx::new();
     let (tx, rx) = oneshot::channel();
-    let mut view = pin!(view! {
+    let mut view = Root::new(view! {
         suspense(
             fallback: view! { <p>"loading"</p> },
             (view! { <b>"prefix"</b> })
@@ -70,38 +53,35 @@ async fn suspense_shows_the_fallback_until_the_child_is_ready() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     assert!(html.contains("<!--::topcoat::region::start("), "{html}");
     assert!(html.contains("<p>loading</p>"), "{html}");
 
     tx.send(Ok("done")).unwrap();
     let swap = next_swap(&mut view).await.unwrap().unwrap();
-    assert_eq!(swap.replacement.render(cx), "<b>prefix</b><i>done</i>");
+    assert_eq!(swap.html, "<b>prefix</b><i>done</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
 #[tokio::test]
 async fn suspense_renders_a_ready_child_in_place() {
     let cx = &Cx::new();
-    let mut view = pin!(view! {
-        suspense(
-            fallback: view! { <p>"loading"</p> },
-            <p>"content"</p>
-        )
+    let mut view = Root::new(view! {
+        suspense(fallback: view! { <p>"loading"</p> }, <p>"content"</p>)
     });
 
     // The child is ready on the first poll, so no region is created and the
     // fallback never shows.
     let content = first(&mut view).await.unwrap();
     assert!(!content.live);
-    assert_eq!(content.content.render(cx), "<p>content</p>");
+    assert_eq!(content.html, "<p>content</p>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
 #[tokio::test]
 async fn suspense_forwards_a_ready_childs_swaps() {
     let cx = &Cx::new();
-    let mut view = pin!(view! {
+    let mut view = Root::new(view! {
         suspense(
             fallback: view! { <p>"loading"</p> },
             (live! {
@@ -113,7 +93,7 @@ async fn suspense_forwards_a_ready_childs_swaps() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     let swap = next_swap(&mut view).await.unwrap().unwrap();
     assert_eq!(
         html,
@@ -122,7 +102,7 @@ async fn suspense_forwards_a_ready_childs_swaps() {
             swap.region, swap.region,
         ),
     );
-    assert_eq!(swap.replacement.render(cx), "<i>updated</i>");
+    assert_eq!(swap.html, "<i>updated</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -130,7 +110,7 @@ async fn suspense_forwards_a_ready_childs_swaps() {
 async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
     let cx = &Cx::new();
     let (tx, rx) = oneshot::channel::<()>();
-    let mut view = pin!(view! {
+    let mut view = Root::new(view! {
         suspense(
             fallback: view! { <p>"loading"</p> },
             (live! {
@@ -143,7 +123,7 @@ async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
 
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     tx.send(()).unwrap();
 
     let replacement = next_swap(&mut view).await.unwrap().unwrap();
@@ -154,7 +134,7 @@ async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
             replacement.region, replacement.region,
         ),
     );
-    let child_html = replacement.replacement.render(cx);
+    let child_html = replacement.html;
     let update = next_swap(&mut view).await.unwrap().unwrap();
     assert_ne!(replacement.region, update.region);
     assert_eq!(
@@ -164,7 +144,7 @@ async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
             update.region, update.region,
         ),
     );
-    assert_eq!(update.replacement.render(cx), "<i>updated</i>");
+    assert_eq!(update.html, "<i>updated</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -172,11 +152,8 @@ async fn suspense_forwards_child_swaps_after_replacing_the_fallback() {
 async fn suspense_propagates_a_child_error() {
     let cx = &Cx::new();
     let (tx, rx) = oneshot::channel();
-    let mut view = pin!(view! {
-        suspense(
-            fallback: view! { <p>"loading"</p> },
-            slow(rx: rx)
-        )
+    let mut view = Root::new(view! {
+        suspense(fallback: view! { <p>"loading"</p> }, slow(rx: rx))
     });
 
     assert!(first(&mut view).await.unwrap().live);
@@ -195,7 +172,7 @@ async fn suspense_streams_by_default() {
 async fn waiting_suspense_holds_its_first_content_until_the_child_is_ready() {
     let cx = &Cx::new();
     let (tx, rx) = oneshot::channel();
-    let mut view = pin!(view! {
+    let mut view = Root::new(view! {
         suspense(
             fallback: view! { <p>"loading"</p> },
             mode: SuspenseMode::Wait,
@@ -209,7 +186,7 @@ async fn waiting_suspense_holds_its_first_content_until_the_child_is_ready() {
     tx.send(Ok("done")).unwrap();
     let content = first(&mut view).await.unwrap();
     assert!(!content.live);
-    assert_eq!(content.content.render(cx), "<b>prefix</b><i>done</i>");
+    assert_eq!(content.html, "<b>prefix</b><i>done</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -217,7 +194,7 @@ async fn waiting_suspense_holds_its_first_content_until_the_child_is_ready() {
 async fn waiting_suspense_forwards_a_live_childs_swaps() {
     let cx = &Cx::new();
     let (tx, rx) = oneshot::channel::<()>();
-    let mut view = pin!(view! {
+    let mut view = Root::new(view! {
         suspense(
             fallback: view! { <p>"loading"</p> },
             mode: SuspenseMode::Wait,
@@ -234,7 +211,7 @@ async fn waiting_suspense_forwards_a_live_childs_swaps() {
     tx.send(()).unwrap();
     let content = first(&mut view).await.unwrap();
     assert!(content.live);
-    let html = content.content.render(cx);
+    let html = content.html;
     let swap = next_swap(&mut view).await.unwrap().unwrap();
     assert_eq!(
         html,
@@ -243,7 +220,7 @@ async fn waiting_suspense_forwards_a_live_childs_swaps() {
             swap.region, swap.region,
         ),
     );
-    assert_eq!(swap.replacement.render(cx), "<i>updated</i>");
+    assert_eq!(swap.html, "<i>updated</i>");
     assert!(next_swap(&mut view).await.unwrap().is_none());
 }
 
@@ -251,7 +228,7 @@ async fn waiting_suspense_forwards_a_live_childs_swaps() {
 async fn waiting_suspense_propagates_a_child_error() {
     let cx = &Cx::new();
     let (tx, rx) = oneshot::channel();
-    let mut view = pin!(view! {
+    let mut view = Root::new(view! {
         suspense(
             fallback: view! { <p>"loading"</p> },
             mode: SuspenseMode::Wait,

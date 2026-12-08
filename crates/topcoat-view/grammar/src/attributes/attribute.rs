@@ -6,7 +6,7 @@ use syn::{
     token::Paren,
 };
 use topcoat_core_grammar::common::{ParseOption, paths::topcoat_view};
-use topcoat_view::{Formatter, HtmlContext};
+use topcoat_view::HtmlContext;
 
 use crate::{
     attributes::{
@@ -39,12 +39,21 @@ impl LowerView for Attribute {
                 builder.str_unescaped("\"");
             }
             AttributeValue::Expr(_) => {
-                let key = &self.key;
                 let value = &self.value;
-                if matches!(key, AttributeKey::Expr(..)) {
-                    builder.expr(ExprKind::Attribute, quote! { (#key, #value) });
-                } else {
-                    builder.expr(ExprKind::AttributeUnescaped, quote! { (#key, #value) });
+                match &self.key {
+                    key @ AttributeKey::Expr(_) => {
+                        builder.expr(
+                            ExprKind::Attributes,
+                            quote! { #topcoat_view::Attribute::new(#key, #value) },
+                        );
+                    }
+                    AttributeKey::Ident(ident) => {
+                        // The value decides at run time whether the attribute
+                        // is present, so its opening cannot join the markup
+                        // around it. It is still a single literal.
+                        let opening = format!(" {ident}=\"");
+                        builder.expr(ExprKind::Attribute { opening }, quote! { #value });
+                    }
                 }
             }
         }
@@ -54,22 +63,20 @@ impl LowerView for Attribute {
 impl LowerAttribute for Attribute {
     fn lower(&self, builder: &mut AttributeBuilder) {
         // A literal key is a valid identifier and a literal value is escaped
-        // here, so both are inserted as promoted trusted strings: the
-        // collection captures them without allocating or escaping again.
+        // here, so both are inserted as trusted strings. The collection
+        // captures them without checking or escaping them again.
         let key = match &self.key {
             AttributeKey::Ident(ident) => {
                 let ident = ident.to_string();
-                quote! { #topcoat_view::Unescaped::new_unchecked(#topcoat_view::PromotedStr(&#ident)) }
+                quote! { #topcoat_view::Unescaped::new_unchecked(#ident) }
             }
             key @ AttributeKey::Expr(_) => quote! { #key },
         };
         let value = match &self.value {
             AttributeValue::LitStr(lit) => {
                 let mut escaped = String::new();
-                HtmlContext::AttributeValue
-                    .writer(&mut Formatter::new(&mut escaped))
-                    .write_str(&lit.value());
-                quote! { #topcoat_view::Unescaped::new_unchecked(#topcoat_view::PromotedStr(&#escaped)) }
+                HtmlContext::AttributeValue.escape(&lit.value(), &mut escaped);
+                quote! { #topcoat_view::Unescaped::new_unchecked(#escaped) }
             }
             value @ AttributeValue::Expr(_) => quote! { #value },
         };
@@ -154,12 +161,39 @@ mod tests {
         builder.finish().emit().to_string()
     }
 
+    fn lowered_view(attr: &Attribute) -> String {
+        let mut builder = ViewBuilder::new();
+        LowerView::lower(attr, &mut builder);
+        builder.finish().emit_view().to_string()
+    }
+
     #[test]
-    fn literal_key_and_value_are_inserted_as_promoted_strings() {
+    fn literal_key_with_expression_value_has_one_opening_literal() {
+        let out = lowered_view(&parse("data-post-id=(id)"));
+        assert!(
+            out.contains(r#"__f . attribute (cx , " data-post-id=\"" , __expr0)"#),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn expression_key_and_value_are_written_as_one_attribute() {
+        let out = lowered_view(&parse("(name)=(value)"));
+        assert!(
+            out.contains("let __expr0 = :: topcoat_view :: Attribute :: new (name , value) ;"),
+            "{out}"
+        );
+        assert!(out.contains("__f . attributes (cx , __expr0)"), "{out}");
+    }
+
+    #[test]
+    fn literal_key_and_value_are_inserted_as_trusted_strings() {
         let out = lowered(&parse(r#"title="a \"b\" & c""#));
-        assert!(out.contains("Unescaped :: new_unchecked ("));
-        assert!(out.contains("PromotedStr (& \"title\")"));
-        assert!(out.contains("PromotedStr (& \"a &quot;b&quot; &amp; c\")"));
+        assert!(out.contains("new_unchecked (\"title\")"), "{out}");
+        assert!(
+            out.contains("new_unchecked (\"a &quot;b&quot; &amp; c\")"),
+            "{out}"
+        );
     }
 
     #[test]

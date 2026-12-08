@@ -51,13 +51,20 @@ impl Bindings {
         self.0.iter()
     }
 
-    /// Emits a view that owns these bindings and runs `body` with them in scope.
+    /// Emits a view that owns these bindings and runs `body` with them in
+    /// scope. The body borrows everything else it captures.
     pub(crate) fn emit_capture(&self, body: &TokenStream) -> TokenStream {
+        if self.is_empty() {
+            return quote! {
+                #topcoat_view::internal::BlockView::new(async { #body })
+            };
+        }
+
         let idents = self.idents();
         let rebinds = self.rebinds();
         quote! {{
             let __captured = #topcoat_view::internal::Capture((#(#idents,)*));
-            #topcoat_view::internal::MoveView::new(async {
+            #topcoat_view::internal::BlockView::new(async {
                 let (#(#rebinds,)*) = __captured.take();
                 #body
             })

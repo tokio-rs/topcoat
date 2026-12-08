@@ -606,27 +606,27 @@ The view and components it calls can read the added value. Like other captured v
 
 To render a custom Rust type, implement the trait for the position where it will appear:
 
-- [`NodeViewParts`] for values used as child nodes: `(value)`.
-- [`AttributeValueViewParts`] for values used as attribute values: `name=(value)`.
-- [`AttributeKeyViewParts`] for values used as dynamic attribute names: `(name)="value"`.
-- [`AttributeViewParts`] for values that emit one or more full attributes in APIs that accept complete attribute fragments.
-- [`ElementNameViewParts`] for values used as dynamic element names: `<(name)>...</(name)>`.
+- [`NodeFragment`] for values used as child nodes: `(value)`.
+- [`AttributeValueFragment`] for values used as attribute values: `name=(value)`.
+- [`AttributeKeyFragment`] for values used as dynamic attribute names: `(name)="value"`.
+- [`AttributeFragment`] for values that emit one or more full attributes in APIs that accept complete attribute fragments.
+- [`ElementNameFragment`] for values used as dynamic element names: `<(name)>...</(name)>`.
 
-Each trait method receives a [`PartsWriter`] for the position being filled. Everything pushed through its `push_*` methods is escaped or validated for that position when the view renders; the `push_*_unescaped` methods are the only opt-out and must only be given trusted markup.
+Each trait has a `fmt` method that receives a [`Formatter`] for the position being filled. Everything written through its `write_*` methods is escaped or validated for that position. The only opt-out is `write_str_unescaped`, which must only be given trusted markup.
 
-For example, a type can opt into child-node rendering by implementing [`NodeViewParts`]:
+For example, a type can opt into child-node rendering by implementing [`NodeFragment`]:
 
 ```rust
 # use topcoat::{Result, context::Cx, view::*};
 # #[component]
 # async fn example(cx: &Cx) -> Result<impl View> {
-use topcoat::view::{NodeViewParts, PartsWriter};
+use topcoat::view::{Formatter, NodeFragment};
 
 struct Badge(String);
 
-impl NodeViewParts for Badge {
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self.0);
+impl NodeFragment for Badge {
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.0);
     }
 }
 
@@ -636,24 +636,24 @@ Ok(view! {
 # }
 ```
 
-For attribute values, implement [`AttributeValueViewParts`]. Its [`attribute_present`][AttributeValueViewParts::attribute_present] method controls whether the containing attribute is rendered at all.
+For attribute values, implement [`AttributeValueFragment`]. Its [`attribute_present`][AttributeValueFragment::attribute_present] method controls whether the containing attribute is rendered at all.
 
 ```rust
 # use topcoat::{Result, context::Cx, view::*};
 # #[component]
 # async fn example(cx: &Cx) -> Result<impl View> {
-use topcoat::view::{AttributeValueViewParts, PartsWriter};
+use topcoat::view::{AttributeValueFragment, Formatter};
 
 struct DataId(Option<String>);
 
-impl AttributeValueViewParts for DataId {
+impl AttributeValueFragment for DataId {
     fn attribute_present(&self) -> bool {
         self.0.is_some()
     }
 
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
         if let Some(value) = self.0 {
-            parts.push_string(value);
+            f.write_str(&value);
         }
     }
 }
@@ -664,13 +664,13 @@ Ok(view! {
 # }
 ```
 
-[`AttributeKeyViewParts`]: trait.AttributeKeyViewParts.html
-[`AttributeValueViewParts`]: trait.AttributeValueViewParts.html
-[AttributeValueViewParts::attribute_present]: trait.AttributeValueViewParts.html#tymethod.attribute_present
-[`AttributeViewParts`]: trait.AttributeViewParts.html
-[`ElementNameViewParts`]: trait.ElementNameViewParts.html
-[`NodeViewParts`]: trait.NodeViewParts.html
-[`PartsWriter`]: struct.PartsWriter.html
+[`AttributeKeyFragment`]: trait.AttributeKeyFragment.html
+[`AttributeValueFragment`]: trait.AttributeValueFragment.html
+[AttributeValueFragment::attribute_present]: trait.AttributeValueFragment.html#tymethod.attribute_present
+[`AttributeFragment`]: trait.AttributeFragment.html
+[`ElementNameFragment`]: trait.ElementNameFragment.html
+[`NodeFragment`]: trait.NodeFragment.html
+[`Formatter`]: struct.Formatter.html
 [`component`]: attr.component.html
 [`element_id`]: fn.element_id.html
 [`memoize`]: https://docs.rs/topcoat/latest/topcoat/context/attr.memoize.html

@@ -110,7 +110,7 @@ Ok(view! {
 # }
 ```
 
-This position accepts any type that implements [`AttributeViewParts`].
+This position accepts any type that implements [`AttributeFragment`].
 
 Inserting an [`Attributes`] value consumes it. Clone the value first if the same attribute collection needs to be inserted into more than one element.
 
@@ -148,7 +148,7 @@ Ok(view! {
 # }
 ```
 
-[`AttributeViewParts`]: trait.AttributeViewParts.html
+[`AttributeFragment`]: trait.AttributeFragment.html
 [`Attributes`]: struct.Attributes.html
 [`attributes!`]: macro.attributes.html
 [`topcoat::view::Attributes`]: struct.Attributes.html

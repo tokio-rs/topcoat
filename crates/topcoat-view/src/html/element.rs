@@ -1,8 +1,8 @@
 use topcoat_core::context::Cx;
 
-use crate::{PartsWriter, PromotedStr, StaticStr, Unescaped};
+use crate::{Formatter, Unescaped};
 
-/// Converts a value used as an element name into view parts.
+/// A value that can be written as an element name.
 ///
 /// Implement this trait to use a type as a dynamic element name in
 /// [`view!`](https://docs.rs/topcoat/latest/topcoat/view/macro.view.html):
@@ -17,95 +17,114 @@ use crate::{PartsWriter, PromotedStr, StaticStr, Unescaped};
 /// })
 /// # }
 /// ```
-pub trait ElementNameViewParts {
-    /// Appends this element name to the view being built.
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>);
+pub trait ElementNameFragment {
+    /// Returns roughly how many bytes this name takes when written.
+    ///
+    /// The room for the content is reserved from this number before the
+    /// name is written, so it is better too high than too low. The default
+    /// suits a short name.
+    #[inline]
+    fn size_hint(&self) -> usize {
+        32
+    }
+
+    /// Writes this element name.
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
-impl ElementNameViewParts for String {
+impl ElementNameFragment for String {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self);
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl ElementNameViewParts for &str {
+impl ElementNameFragment for &str {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_str(self);
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(self);
     }
 }
 
-impl ElementNameViewParts for PromotedStr {
+impl ElementNameFragment for Unescaped<String> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str(self.0);
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(&self.0);
     }
 }
 
-impl ElementNameViewParts for StaticStr {
+impl ElementNameFragment for Unescaped<&'static str> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str(self.0);
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(self.0);
     }
 }
 
-impl ElementNameViewParts for Unescaped<String> {
+impl ElementNameFragment for &String {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string_unescaped(self.0);
+    fn size_hint(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        self.as_str().fmt(cx, f);
     }
 }
 
-impl ElementNameViewParts for Unescaped<&'static str> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0);
-    }
-}
-
-impl ElementNameViewParts for Unescaped<PromotedStr> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str_unescaped(self.0.0);
-    }
-}
-
-impl ElementNameViewParts for Unescaped<StaticStr> {
-    #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0.0);
-    }
-}
-
-impl ElementNameViewParts for &String {
-    #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.as_str().into_view_parts(cx, parts);
-    }
-}
-
-impl<'b, T: ?Sized> ElementNameViewParts for &&'b T
+impl<'b, T: ?Sized> ElementNameFragment for &&'b T
 where
-    &'b T: ElementNameViewParts,
+    &'b T: ElementNameFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        (*self).into_view_parts(cx, parts);
+    fn size_hint(&self) -> usize {
+        (**self).size_hint()
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        (*self).fmt(cx, f);
     }
 }
 
 macro_rules! impl_tuple {
     ($($ty:ident),+) => {
-        impl<$($ty),+> ElementNameViewParts for ($($ty,)+)
+        impl<$($ty),+> ElementNameFragment for ($($ty,)+)
         where
-            $($ty: ElementNameViewParts,)+
+            $($ty: ElementNameFragment,)+
         {
             #[inline]
             #[allow(non_snake_case)]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+            fn size_hint(&self) -> usize {
                 let ($($ty,)+) = self;
-                $($ty.into_view_parts(cx, parts);)+
+                0 $(+ $ty.size_hint())+
+            }
+
+            #[inline]
+            #[allow(non_snake_case)]
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+                let ($($ty,)+) = self;
+                $($ty.fmt(cx, f);)+
             }
         }
     };

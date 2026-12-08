@@ -16,7 +16,7 @@ use crate::{
 ///
 /// Unlike an [`Attribute`](super::Attribute), a spread has no `=value`: the
 /// expression evaluates to a value implementing
-/// [`AttributeViewParts`](topcoat_view::AttributeViewParts) and contributes
+/// [`AttributeFragment`](topcoat_view::AttributeFragment) and contributes
 /// zero or more whole attributes. A parenthesized expression *followed* by `=`
 /// is instead a dynamic attribute key (`(name)="value"`), so spreads are only
 /// recognized when no `=` follows.

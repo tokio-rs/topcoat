@@ -1,7 +1,7 @@
 use topcoat::{
     Result,
     context::Cx,
-    view::{Attributes, PromotedStr, StaticClass, View, class, component, view},
+    view::{Attributes, StaticClass, View, class, component, view},
 };
 
 /// The direction a [`separator`] runs in.
@@ -29,10 +29,10 @@ impl SeparatorOrientation {
 
     /// The value of the `aria-orientation` attribute, or `None` for the
     /// horizontal default assistive technology already assumes.
-    fn aria(self) -> Option<PromotedStr> {
+    fn aria(self) -> Option<&'static str> {
         match self {
             Self::Horizontal => None,
-            Self::Vertical => Some(PromotedStr(&"vertical")),
+            Self::Vertical => Some("vertical"),
         }
     }
 }

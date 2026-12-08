@@ -10,7 +10,7 @@ use icu_datetime::{
 };
 use topcoat_core::context::Cx;
 #[cfg(feature = "view")]
-use topcoat_view::{AttributeValueViewParts, NodeViewParts, PartsWriter};
+use topcoat_view::{AttributeValueFragment, Formatter, NodeFragment};
 
 use crate::{Locale, try_locale};
 
@@ -247,21 +247,21 @@ pub(crate) struct Styles {
 
 /// Displays the date and time as text in a view.
 #[cfg(feature = "view")]
-impl NodeViewParts for DateTime {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self.resolve(cx));
+impl NodeFragment for DateTime {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.resolve(cx));
     }
 }
 
 /// Displays the date and time in an attribute value, as in `title=(date)`.
 #[cfg(feature = "view")]
-impl AttributeValueViewParts for DateTime {
+impl AttributeValueFragment for DateTime {
     fn attribute_present(&self) -> bool {
         true
     }
 
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string(self.resolve(cx));
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self.resolve(cx));
     }
 }
 

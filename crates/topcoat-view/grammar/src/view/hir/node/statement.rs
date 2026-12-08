@@ -1,6 +1,6 @@
 use proc_macro2::TokenStream;
 
-use crate::view::hir::emit::{Emit, Emitter};
+use crate::view::hir::emit::{Body, Emit};
 
 /// A verbatim Rust statement.
 pub(crate) struct Statement {
@@ -8,7 +8,7 @@ pub(crate) struct Statement {
 }
 
 impl Emit for Statement {
-    fn emit(&self, emitter: &mut Emitter) {
-        emitter.hoist(self.tokens.clone());
+    fn emit(&self, body: &mut Body) {
+        body.evaluate(self.tokens.clone());
     }
 }

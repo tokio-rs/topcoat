@@ -4,9 +4,9 @@ use std::borrow::Cow;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use topcoat_core::context::Cx;
 
-use crate::{PartsWriter, PromotedStr, StaticStr, Unescaped, buffer::ViewHandle};
+use crate::{Formatter, HtmlContext, Rendered, Unescaped};
 
-/// Converts a value used in node position into view parts.
+/// A value that can be written in node position.
 ///
 /// Implement this trait to interpolate a type as content in
 /// [`view!`](https://docs.rs/topcoat/latest/topcoat/view/macro.view.html):
@@ -21,126 +21,173 @@ use crate::{PartsWriter, PromotedStr, StaticStr, Unescaped, buffer::ViewHandle};
 /// })
 /// # }
 /// ```
-pub trait NodeViewParts {
-    /// Appends this value to the view being built.
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>);
+pub trait NodeFragment {
+    /// Returns roughly how many bytes this value takes when written.
+    ///
+    /// The room for the content is reserved from this number before the
+    /// value is written, so it is better too high than too low. The default
+    /// suits a short value.
+    #[inline]
+    fn size_hint(&self) -> usize {
+        32
+    }
+
+    /// Writes this value.
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>);
 }
 
 /// Renders nothing.
-impl NodeViewParts for () {
+impl NodeFragment for () {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, _parts: &mut PartsWriter<'_>) {}
+    fn size_hint(&self) -> usize {
+        0
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, _f: &mut Formatter<'_>) {}
 }
 
-impl NodeViewParts for ViewHandle {
+/// Writes the HTML verbatim and declares its status code and headers.
+impl NodeFragment for Rendered {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_view_handle(self);
+    fn size_hint(&self) -> usize {
+        self.html.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_rendered(self);
     }
 }
 
+/// Implements [`NodeFragment`] for a primitive and for a reference to it.
+/// `$size_hint` is the most bytes a value of the type usually takes.
 macro_rules! impl_primitive {
-    ($ty:ty, $method:ident) => {
-        impl NodeViewParts for $ty {
+    ($ty:ty, $method:ident, $size_hint:expr) => {
+        impl NodeFragment for $ty {
             #[inline]
-            fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-                parts.$method(self);
+            fn size_hint(&self) -> usize {
+                $size_hint
+            }
+
+            #[inline]
+            fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+                f.$method(self);
+            }
+        }
+
+        impl NodeFragment for &$ty {
+            #[inline]
+            fn size_hint(&self) -> usize {
+                $size_hint
+            }
+
+            #[inline]
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+                (*self).fmt(cx, f)
             }
         }
     };
-    ($ty:ty, $method:ident, ref) => {
-        impl_primitive!($ty, $method);
-
-        impl NodeViewParts for &$ty {
-            #[inline]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-                (*self).into_view_parts(cx, parts)
-            }
-        }
-    };
 }
 
-impl_primitive!(bool, push_bool, ref);
-impl_primitive!(char, push_char, ref);
-impl_primitive!(i8, push_i8, ref);
-impl_primitive!(i16, push_i16, ref);
-impl_primitive!(i32, push_i32, ref);
-impl_primitive!(i64, push_i64, ref);
-impl_primitive!(i128, push_i128, ref);
-impl_primitive!(isize, push_isize, ref);
-impl_primitive!(u8, push_u8, ref);
-impl_primitive!(u16, push_u16, ref);
-impl_primitive!(u32, push_u32, ref);
-impl_primitive!(u64, push_u64, ref);
-impl_primitive!(u128, push_u128, ref);
-impl_primitive!(usize, push_usize, ref);
-impl_primitive!(f32, push_f32, ref);
-impl_primitive!(f64, push_f64, ref);
-impl_primitive!(String, push_string);
+impl_primitive!(bool, write_bool, "false".len());
+impl_primitive!(char, write_char, "&quot;".len());
+impl_primitive!(i8, write_i8, "-128".len());
+impl_primitive!(i16, write_i16, "-32768".len());
+impl_primitive!(i32, write_i32, "-2147483648".len());
+impl_primitive!(i64, write_i64, 20);
+impl_primitive!(i128, write_i128, 40);
+impl_primitive!(isize, write_isize, 20);
+impl_primitive!(u8, write_u8, "255".len());
+impl_primitive!(u16, write_u16, "65535".len());
+impl_primitive!(u32, write_u32, "4294967295".len());
+impl_primitive!(u64, write_u64, 20);
+impl_primitive!(u128, write_u128, 39);
+impl_primitive!(usize, write_usize, 20);
+impl_primitive!(f32, write_f32, 24);
+impl_primitive!(f64, write_f64, 24);
 
-impl NodeViewParts for Cow<'static, str> {
+impl NodeFragment for String {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        match self {
-            Cow::Borrowed(value) => parts.push_static_str(value),
-            Cow::Owned(value) => parts.push_string(value),
-        };
+    fn size_hint(&self) -> usize {
+        HtmlContext::Text.size_hint(self)
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl NodeViewParts for &str {
+impl NodeFragment for Cow<'static, str> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_str(self);
+    fn size_hint(&self) -> usize {
+        HtmlContext::Text.size_hint(self)
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(&self);
     }
 }
 
-impl NodeViewParts for PromotedStr {
+impl NodeFragment for &str {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str(self.0);
+    fn size_hint(&self) -> usize {
+        HtmlContext::Text.size_hint(self)
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str(self);
     }
 }
 
-impl NodeViewParts for StaticStr {
+impl NodeFragment for Unescaped<String> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str(self.0);
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(&self.0);
     }
 }
 
-impl NodeViewParts for Unescaped<String> {
+impl NodeFragment for Unescaped<&'static str> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_string_unescaped(self.0);
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(self.0);
     }
 }
 
-impl NodeViewParts for Unescaped<PromotedStr> {
+impl NodeFragment for Unescaped<Cow<'static, str>> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_promoted_str_unescaped(self.0.0);
+    fn size_hint(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_str_unescaped(&self.0);
     }
 }
 
-impl NodeViewParts for Unescaped<StaticStr> {
+impl NodeFragment for &String {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0.0);
+    fn size_hint(&self) -> usize {
+        HtmlContext::Text.size_hint(self)
     }
-}
 
-impl NodeViewParts for Unescaped<&'static str> {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_static_str_unescaped(self.0);
-    }
-}
-
-impl NodeViewParts for &String {
-    #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        self.as_str().into_view_parts(cx, parts);
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        self.as_str().fmt(cx, f);
     }
 }
 
@@ -152,10 +199,15 @@ impl NodeViewParts for &String {
 /// code as text instead, render one of its accessors, such as
 /// [`as_u16`](StatusCode::as_u16).
 #[cfg(feature = "http")]
-impl NodeViewParts for StatusCode {
+impl NodeFragment for StatusCode {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_status_code(self);
+    fn size_hint(&self) -> usize {
+        0
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_status_code(self);
     }
 }
 
@@ -166,10 +218,15 @@ impl NodeViewParts for StatusCode {
 /// nested content to override the entries the content declares, or after it
 /// to provide fallbacks.
 #[cfg(feature = "http")]
-impl NodeViewParts for HeaderMap {
+impl NodeFragment for HeaderMap {
     #[inline]
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_headers(self);
+    fn size_hint(&self) -> usize {
+        0
+    }
+
+    #[inline]
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_headers(self);
     }
 }
 
@@ -177,60 +234,87 @@ impl NodeViewParts for HeaderMap {
 ///
 /// Equivalent to a [`HeaderMap`] holding just this entry.
 #[cfg(feature = "http")]
-impl NodeViewParts for (HeaderName, HeaderValue) {
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+impl NodeFragment for (HeaderName, HeaderValue) {
+    #[inline]
+    fn size_hint(&self) -> usize {
+        0
+    }
+
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         let (name, value) = self;
         let mut headers = HeaderMap::with_capacity(1);
         headers.insert(name, value);
-        headers.into_view_parts(cx, parts);
+        headers.fmt(cx, f);
     }
 }
 
-impl<'b, T: ?Sized> NodeViewParts for &&'b T
+impl<'b, T: ?Sized> NodeFragment for &&'b T
 where
-    &'b T: NodeViewParts,
+    &'b T: NodeFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
-        (*self).into_view_parts(cx, parts);
+    fn size_hint(&self) -> usize {
+        (**self).size_hint()
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        (*self).fmt(cx, f);
     }
 }
 
-impl<T> NodeViewParts for Option<T>
+impl<T> NodeFragment for Option<T>
 where
-    T: NodeViewParts,
+    T: NodeFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn size_hint(&self) -> usize {
+        self.as_ref().map_or(0, T::size_hint)
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         if let Some(value) = self {
-            value.into_view_parts(cx, parts);
+            value.fmt(cx, f);
         }
     }
 }
 
-impl<T> NodeViewParts for Vec<T>
+impl<T> NodeFragment for Vec<T>
 where
-    T: NodeViewParts,
+    T: NodeFragment,
 {
     #[inline]
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn size_hint(&self) -> usize {
+        self.iter().map(T::size_hint).sum()
+    }
+
+    #[inline]
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         for value in self {
-            value.into_view_parts(cx, parts);
+            value.fmt(cx, f);
         }
     }
 }
 
 macro_rules! impl_tuple {
     ($($ty:ident),+) => {
-        impl<$($ty),+> NodeViewParts for ($($ty,)+)
+        impl<$($ty),+> NodeFragment for ($($ty,)+)
         where
-            $($ty: NodeViewParts,)+
+            $($ty: NodeFragment,)+
         {
             #[inline]
             #[allow(non_snake_case)]
-            fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+            fn size_hint(&self) -> usize {
                 let ($($ty,)+) = self;
-                $($ty.into_view_parts(cx, parts);)+
+                0 $(+ $ty.size_hint())+
+            }
+
+            #[inline]
+            #[allow(non_snake_case)]
+            fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+                let ($($ty,)+) = self;
+                $($ty.fmt(cx, f);)+
             }
         }
     };
@@ -248,3 +332,49 @@ impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9);
 impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10);
 impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11);
 impl_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Returns what `value` writes in node position.
+    fn written(value: impl NodeFragment) -> String {
+        let mut out = Rendered::default();
+        Formatter::new(&mut out).node(&Cx::new(), value);
+        out.html
+    }
+
+    #[test]
+    fn the_size_hint_of_a_number_covers_its_longest_value() {
+        assert!(i8::MIN.size_hint() >= written(i8::MIN).len());
+        assert!(u64::MAX.size_hint() >= written(u64::MAX).len());
+        assert!(i128::MIN.size_hint() >= written(i128::MIN).len());
+    }
+
+    #[test]
+    fn the_size_hint_of_a_string_grows_with_the_string() {
+        let long = "a".repeat(1000);
+        assert!(long.as_str().size_hint() >= 1000);
+        assert!("a".size_hint() < 1000);
+    }
+
+    #[test]
+    fn unescaped_content_takes_exactly_its_length() {
+        let html = Unescaped::new_unchecked("<b>bold</b>");
+        assert_eq!(html.size_hint(), written(html).len());
+    }
+
+    #[test]
+    fn nothing_takes_no_room() {
+        assert_eq!(().size_hint(), 0);
+        assert_eq!(Option::<&str>::None.size_hint(), 0);
+        assert_eq!(Vec::<&str>::new().size_hint(), 0);
+    }
+
+    #[test]
+    fn the_size_hint_of_several_values_is_their_sum() {
+        let parts = "ab".size_hint() + 7_u8.size_hint();
+        assert_eq!(("ab", 7_u8).size_hint(), parts);
+        assert_eq!(vec!["ab", "ab"].size_hint(), 2 * "ab".size_hint());
+    }
+}

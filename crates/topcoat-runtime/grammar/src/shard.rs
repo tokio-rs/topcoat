@@ -124,7 +124,6 @@ impl ToTokens for Shard {
                     let (#value_idents, #js_idents) = #value_idents.into_evaluated_and_js();
                 )*
                 #topcoat_error::Result::Ok(#topcoat_runtime::ShardScope::new(
-                    cx,
                     __identity,
                     #url,
                     ::std::vec![#(#js_idents),*],
@@ -188,20 +187,18 @@ impl ToTokens for Shard {
                         // the values the client sent.
                         let cx = cx.with(__signals);
                         // The response body outlives the handler, so the
-                        // view owns a copy of the request context and
-                        // drives itself in place as the outermost view of
-                        // the build, whose content is self-contained.
+                        // view owns a copy of the request context. The
+                        // shard body borrows that copy, so it is driven
+                        // inside the body that owns it.
                         let __owned = cx.clone();
-                        let __view = #topcoat_view::internal::MoveView::new(async move {
+                        let __view = #topcoat_view::internal::BlockView::new(async move {
                             let cx = &__owned;
-                            let __view = #topcoat_view::internal::ScopeView::new(
-                                #topcoat_view::HoistView::new(
-                                    #topcoat_view::internal::ThenView::new(
-                                        #ident::handler(cx, #(#value_idents),*),
-                                    ),
+                            let __view = ::core::pin::pin!(#topcoat_view::HoistView::new(
+                                #topcoat_view::internal::ThenView::new(
+                                    #ident::handler(cx, #(#value_idents),*),
                                 ),
-                            );
-                            #topcoat_view::internal::MoveView::drive(__view).await
+                            ));
+                            #topcoat_view::internal::BlockView::drive(__view).await
                         });
                         #topcoat_router::response::AsyncIntoResponse::async_into_response(
                             __view, &cx,

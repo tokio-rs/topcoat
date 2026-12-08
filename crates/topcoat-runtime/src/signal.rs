@@ -5,7 +5,7 @@ use topcoat_core::{
     context::{Cx, identity, try_context},
     identity::{Identity, SiteKey},
 };
-use topcoat_view::{HoistKey, hoist, hoist_once};
+use topcoat_view::{Hoist, HoistKey};
 
 use crate::{Surrogate, Surrogated};
 
@@ -140,17 +140,13 @@ impl<T> Signal<T> {
             return;
         }
         let id = self.id;
-        hoist_once(
-            HoistKey::new((TypeId::of::<SignalId>(), id)),
-            move |parts| {
-                parts.push_comment(|comment| {
-                    comment
-                        .push_promoted_str_unescaped(&"::topcoat::dep(\"")
-                        .push_string_unescaped(id.to_string())
-                        .push_promoted_str_unescaped(&"\")");
-                });
-            },
-        );
+        Hoist::write_once(HoistKey::new((TypeId::of::<SignalId>(), id)), move |f| {
+            f.write_comment(|f| {
+                f.write_str_unescaped("::topcoat::dep(\"");
+                f.write_str_unescaped(&id.to_string());
+                f.write_str_unescaped("\")");
+            });
+        });
     }
 
     /// Serializes the declaration the browser runtime creates the signal
@@ -310,14 +306,13 @@ where
         .unwrap_or_else(init);
     let signal = Signal::new(id, value);
     let declaration = signal.declaration();
-    hoist(move |parts| {
-        parts.push_comment(|comment| {
+    Hoist::write(move |f| {
+        f.write_comment(|f| {
             // The declaration carries untrusted application data, so it is
-            // escaped like any other comment body rather than pushed raw.
-            comment
-                .push_promoted_str_unescaped(&"::topcoat::signal(")
-                .push_string(declaration)
-                .push_promoted_str_unescaped(&")");
+            // escaped like any other comment body rather than written raw.
+            f.write_str_unescaped("::topcoat::signal(");
+            f.write_str(&declaration);
+            f.write_str_unescaped(")");
         });
     });
     signal
@@ -362,7 +357,7 @@ mod tests {
             let signal = signal(cx, || String::from(value));
             Ok(view! { <p>(signal.read_untracked())</p> })
         }));
-        block_on(view.single()).unwrap().render(cx)
+        block_on(view.single()).unwrap().html
     }
 
     /// Renders a body creating one number signal and reading it with
@@ -377,7 +372,7 @@ mod tests {
             out.set(signal.id()).unwrap();
             Ok(view! { <p></p> })
         }));
-        let html = block_on(view.single()).unwrap().render(cx);
+        let html = block_on(view.single()).unwrap().html;
         let marker = format!("<!--::topcoat::dep(\"{}\")-->", id.get().unwrap());
         (html, marker)
     }
@@ -390,7 +385,7 @@ mod tests {
             let signal = signal(cx, || 0.0_f64);
             Ok(view! { <p>(signal.id().to_string())</p> })
         }));
-        let html = block_on(view.single()).unwrap().render(cx);
+        let html = block_on(view.single()).unwrap().html;
         let start = html.find("<p>").unwrap() + 3;
         let end = html.rfind("</p>").unwrap();
         SignalId(u128::from_str_radix(&html[start..end], 16).unwrap())

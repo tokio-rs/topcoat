@@ -1,0 +1,30 @@
+id = "laravel-rust"
+name = "Laravel Rust"
+language = "Rust"
+kind = "rust"
+rendering = "ssr"
+description = "Laravel Rust (beta) on its Axum and Tokio server with MiniJinja views, the default web middleware group, Vite with Tailwind, and a small plain JS file for the two interactive pieces."
+requires = ["cargo", "npm"]
+version_command = "cargo tree --invert laravel-rust --edges normal --depth 0 --prefix none | awk '{ print $1, $2 }'"
+# The binary reads its views and the Vite build from disk next to it.
+artifacts = ["target/{profile}/harbor-laravel-rust", "resources/views", "public/build"]
+
+[build]
+# The two build steps of Laravel Rust's deployment guide: the frontend with Vite, then the binary.
+commands = [
+  "npm ci --no-audit --no-fund",
+  "npm run build",
+  "cargo build --locked --profile {profile} {features}",
+]
+
+[run]
+# `run.sh` maps PORT and BENCH_THREADS onto SERVER_PORT and TOKIO_WORKER_THREADS.
+command = "./run.sh target/{profile}/harbor-laravel-rust"
+# Production mode as the deployment guide sets it. APP_KEY is a fixed dummy value: it encrypts the
+# session and CSRF cookies of the default web group. LOG_LEVEL=warning silences per-request logs.
+# APP_URL is the host the runner sends, which production's TrustHosts middleware checks.
+env = { APP_ENV = "production", APP_DEBUG = "false", APP_KEY = "base64:aGFyYm9yLW1hcmtldC1iZW5jaG1hcmstZHVtbXkhISE=", APP_URL = "http://127.0.0.1", LOG_LEVEL = "warning" }
+ready_timeout_secs = 60
+
+[client]
+extra_assets = []

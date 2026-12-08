@@ -71,8 +71,7 @@ impl ViewBuilder {
         }
     }
     fn write_in_context(&mut self, context: topcoat_view::HtmlContext, s: &str) {
-        let mut f = topcoat_view::Formatter::new(&mut self.static_segment);
-        context.writer(&mut f).write_str(s);
+        context.escape(s, &mut self.static_segment);
     }
 
     pub fn str_unescaped(&mut self, s: &str) {
@@ -214,5 +213,81 @@ impl MatchArmsBuilder {
             guard: guard.cloned(),
             body: body.finish(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+
+    use super::*;
+
+    fn rendered(builder: ViewBuilder) -> String {
+        builder.finish().emit_view().to_string()
+    }
+
+    #[test]
+    fn adjacent_literal_text_is_written_as_one_string() {
+        let mut builder = ViewBuilder::new();
+        builder.str_unescaped("<div>");
+        builder.text("hello");
+        builder.str_unescaped("</div>");
+        let out = rendered(builder);
+        assert!(
+            out.contains("__f . write_str_unescaped (\"<div>hello</div>\")"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn literal_text_is_escaped_for_its_position() {
+        let mut builder = ViewBuilder::new();
+        builder.str_unescaped("<p>");
+        builder.text("a < b & \"c\"");
+        builder.str_unescaped("</p>");
+        let out = rendered(builder);
+        assert!(out.contains("a &lt; b &amp; \\\"c\\\""), "{out}");
+
+        let mut builder = ViewBuilder::new();
+        builder.str_unescaped("<p x=\"");
+        builder.attribute_value("a < b & \"c\"");
+        builder.str_unescaped("\">");
+        let out = rendered(builder);
+        assert!(out.contains("a < b &amp; &quot;c&quot;"), "{out}");
+    }
+
+    #[test]
+    fn sites_are_numbered_in_lowering_order_across_nested_scopes() {
+        fn add_component(builder: &mut ViewBuilder, name: &str) {
+            let path = syn::parse_str(name).unwrap();
+            builder.component(&path, Vec::new(), &syn::parse_quote!(), Span::call_site());
+        }
+
+        let mut builder = ViewBuilder::new();
+        add_component(&mut builder, "first");
+        builder.if_else(&syn::parse_quote!(cond), |then_branch, _| {
+            add_component(then_branch, "second");
+        });
+        add_component(&mut builder, "third");
+        let out = rendered(builder);
+        for (name, ordinal) in [("first", "0u32"), ("second", "1u32"), ("third", "2u32")] {
+            let component = out.find(&format!("{name} :: props_builder")).expect(&out);
+            let site = component + out[component..].find("u32").expect(&out);
+            assert!(
+                out[..site + 3].ends_with(ordinal),
+                "expected site {ordinal} for `{name}` in {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_local_binding_is_evaluated_before_the_body_waits() {
+        let mut builder = ViewBuilder::new();
+        builder.local_binding(quote! { let x = value; });
+        builder.str_unescaped("ok");
+        let out = rendered(builder);
+        let binding = out.find("let x = value ;").expect(&out);
+        let ready = out.find("__children . ready (").expect(&out);
+        assert!(binding < ready, "{out}");
     }
 }

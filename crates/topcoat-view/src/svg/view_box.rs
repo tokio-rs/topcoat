@@ -2,7 +2,7 @@ use std::fmt::{self, Display};
 
 use topcoat_core::context::Cx;
 
-use crate::{AttributeValueViewParts, PartsWriter};
+use crate::{AttributeValueFragment, Formatter};
 
 /// The [`viewBox`] of an SVG element: `min-x`, `min-y`, `width`, and `height`.
 ///
@@ -38,30 +38,31 @@ impl Display for ViewBox {
     }
 }
 
-impl AttributeValueViewParts for ViewBox {
+impl AttributeValueFragment for ViewBox {
     fn attribute_present(&self) -> bool {
         true
     }
 
-    fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_f32(self.min_x);
-        parts.push_promoted_str_unescaped(&" ");
-        parts.push_f32(self.min_y);
-        parts.push_promoted_str_unescaped(&" ");
-        parts.push_f32(self.width);
-        parts.push_promoted_str_unescaped(&" ");
-        parts.push_f32(self.height);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_f32(self.min_x);
+        f.write_str_unescaped(" ");
+        f.write_f32(self.min_y);
+        f.write_str_unescaped(" ");
+        f.write_f32(self.width);
+        f.write_str_unescaped(" ");
+        f.write_f32(self.height);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::internal::Builder;
+    use crate::Rendered;
 
-    fn render(value: impl AttributeValueViewParts) -> String {
-        let cx = Cx::new();
-        Builder::build(&cx, |b| b.attribute_value(value)).render(&cx)
+    fn render(value: impl AttributeValueFragment) -> String {
+        let mut out = Rendered::default();
+        Formatter::new(&mut out).attribute_value(&Cx::new(), value);
+        out.html
     }
 
     #[test]

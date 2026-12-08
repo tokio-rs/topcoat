@@ -45,7 +45,7 @@ Ok(view! {
 # }
 ```
 
-Entries must implement [`ClassViewParts`]. This includes strings, optional values, and collections of entries. Implement the trait to use your own types.
+Entries must implement [`ClassFragment`]. This includes strings, optional values, and collections of entries. Implement the trait to use your own types.
 
 # Absent entries
 
@@ -101,7 +101,7 @@ A class list's type depends on its entries. Use a `let` binding to let Rust infe
 [`Attributes`]: struct.Attributes.html
 [`Class`]: struct.Class.html
 [`StaticClass`]: type.StaticClass.html
-[`ClassViewParts`]: trait.ClassViewParts.html
+[`ClassFragment`]: trait.ClassFragment.html
 [`AttributeValue`]: enum.AttributeValue.html
 [`class!`]: macro.class.html
 [`topcoat::view::Class`]: struct.Class.html

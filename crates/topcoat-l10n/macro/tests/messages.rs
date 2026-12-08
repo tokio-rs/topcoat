@@ -149,7 +149,7 @@ async fn renders_as_content_and_attribute_values() {
         <input placeholder=(t!(login-input.placeholder))>
     };
     assert_eq!(
-        view.single().await.unwrap().render(cx),
+        view.single().await.unwrap().html,
         "<p>Hallo, \u{2068}&lt;Ada&gt;\u{2069}!</p><input placeholder=\"Dein Name\">"
     );
 }

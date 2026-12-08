@@ -43,11 +43,11 @@ const CHECKMARK: IconData = iconify_icon!("lucide:check");
 
 /// Supplies the checkmark icon as a data URI in `--select-checkmark` so CSS can use it
 /// as a mask.
-fn checkmark_style(cx: &Cx) -> String {
+fn checkmark_style() -> String {
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{}">{}</svg>"#,
         CHECKMARK.view_box(),
-        CHECKMARK.into_body().render(cx),
+        *CHECKMARK.into_body(),
     );
     let mut style = String::from(r#"--select-checkmark: url("data:image/svg+xml,"#);
     // Percent-encode the characters that cannot appear in a double-quoted
@@ -103,7 +103,7 @@ pub async fn select(
                 "[&:has(select:open)>svg]:rotate-180",
                 attrs.remove("class"),
             ))
-            style=(checkmark_style(cx))
+            style=(checkmark_style())
         >
             <select class=(class!(SELECT, PICKER)) (attrs)>(child)</select>
             icon(

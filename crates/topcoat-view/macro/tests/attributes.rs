@@ -57,7 +57,7 @@ async fn spread_inserts_attribute_fragment_into_element() {
     let cx = &Cx::new();
     let attrs = topcoat::view::attributes! { type="submit" };
     let result = view! { <button (attrs)>"Save"</button> };
-    let html = result.single().await.unwrap().render(cx);
+    let html = result.single().await.unwrap().html;
 
     assert_eq!(html, r#"<button type="submit">Save</button>"#);
 }
@@ -69,7 +69,7 @@ async fn spread_follows_other_attributes() {
     let cx = &Cx::new();
     let attrs = topcoat::view::attributes! { type="submit" };
     let result = view! { <button class="btn" (attrs)>"Save"</button> };
-    let html = result.single().await.unwrap().render(cx);
+    let html = result.single().await.unwrap().html;
 
     assert!(html.contains(r#"class="btn""#));
     assert!(html.contains(r#"type="submit""#));
@@ -97,7 +97,7 @@ async fn spread_merges_within_attributes_macro() {
 
     // The spread's keys replace earlier ones, so `class` renders as `btn`.
     let result = view! { <div (merged)></div> };
-    let html = result.single().await.unwrap().render(cx);
+    let html = result.single().await.unwrap().html;
     assert!(html.contains(r#"class="btn""#));
     assert!(!html.contains(r#"class="card""#));
 }

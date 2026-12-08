@@ -97,11 +97,11 @@ hash = "sha256:9f0fe2d48433945b2e79e0cecfc5e192b97771be919fdf1b641eb19e28cdc31f"
 file = "src/components/radio_group.rs"
 
 [registries.topcoat.components.select]
-hash = "sha256:044fb72b888ef18e16ed17feeb495010f9aaad8fde8b0933ff750e66d612c9ff"
+hash = "sha256:7c1abb7c8e45c6c12fa1139d9ade26417809a1188c6422b364945ff1b664acab"
 file = "src/components/select.rs"
 
 [registries.topcoat.components.separator]
-hash = "sha256:ba4ee980966fb66d3f549f26a27a269b1ad85b5e3c39fd9ed047aadfaae5d9bf"
+hash = "sha256:0f9a13299c7e7aa95c90fc2cc0670abbf3acacb786d739479f2f1d051f9216b5"
 file = "src/components/separator.rs"
 
 [registries.topcoat.components.sheet]
@@ -137,7 +137,7 @@ hash = "sha256:76f6d29cb5f824676250ad0fd002e95654f68ec12a35f3497749d621ced7fb84"
 file = "src/components/textarea.rs"
 
 [registries.topcoat.components.toggle]
-hash = "sha256:da5888d1c991e360279a1db71c6035fc95df67ce24f9f241034bce08f9e0d167"
+hash = "sha256:e163c3625219318db8117f1346d7d30c4700de0aa58e7ff9893c13203e6ddbb4"
 file = "src/components/toggle.rs"
 
 [registries.topcoat.components.tooltip]

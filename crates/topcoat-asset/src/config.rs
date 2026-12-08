@@ -2,9 +2,9 @@
 // cannot resolve; they degrade to plain text instead of failing the build.
 #![cfg_attr(not(feature = "serve"), allow(rustdoc::broken_intra_doc_links))]
 
-use std::fmt;
 #[cfg(feature = "serve")]
 use std::path::PathBuf;
+use std::{collections::HashMap, fmt};
 
 use topcoat_core::{
     context::{Cx, try_context},
@@ -15,7 +15,7 @@ use topcoat_core::{
 use crate::AssetBundle;
 #[cfg(feature = "serve")]
 use crate::serve::ASSET_ROUTE_PREFIX;
-use crate::{Asset, AssetCatalog, BundledAsset};
+use crate::{Asset, AssetCatalog, AssetId, BundledAsset};
 
 /// Where the bundled assets are hosted.
 #[derive(Debug, Clone)]
@@ -26,6 +26,17 @@ pub(crate) enum Host {
     Serve { dir: PathBuf },
     /// Hosted externally; asset URLs are formed against this base URL.
     External { base_url: String },
+}
+
+impl Host {
+    /// The base URL of the files on this host, without a trailing `/`.
+    fn base_url(&self) -> &str {
+        match self {
+            #[cfg(feature = "serve")]
+            Self::Serve { .. } => ASSET_ROUTE_PREFIX,
+            Self::External { base_url } => base_url,
+        }
+    }
 }
 
 /// The catalog and host used to resolve asset URLs.
@@ -41,9 +52,26 @@ pub(crate) enum Host {
 pub struct AssetConfig {
     pub(crate) catalog: AssetCatalog,
     pub(crate) host: Host,
+    /// The URL of every asset in the catalog on the host, without the
+    /// application's base URL.
+    urls: HashMap<AssetId, String>,
 }
 
 impl AssetConfig {
+    /// Creates the configuration for a catalog whose files are on `host`.
+    fn new(catalog: AssetCatalog, host: Host) -> Self {
+        let base_url = host.base_url();
+        let urls = catalog
+            .entries()
+            .map(|(id, asset)| (id, format!("{base_url}/{}", asset.encoded_name())))
+            .collect();
+        Self {
+            catalog,
+            host,
+            urls,
+        }
+    }
+
     /// Serves the bundle's files from the application.
     ///
     /// Each asset in the bundle is added as an HTTP route under the internal
@@ -54,10 +82,7 @@ impl AssetConfig {
     #[must_use]
     pub fn serve(bundle: AssetBundle) -> Self {
         let AssetBundle { dir, catalog } = bundle;
-        Self {
-            catalog,
-            host: Host::Serve { dir },
-        }
+        Self::new(catalog, Host::Serve { dir })
     }
 
     /// Hosts the bundled assets externally at `base_url` instead of serving
@@ -83,10 +108,7 @@ impl AssetConfig {
         while base_url.ends_with('/') {
             base_url.pop();
         }
-        Self {
-            catalog: assets.into(),
-            host: Host::External { base_url },
-        }
+        Self::new(assets.into(), Host::External { base_url })
     }
 
     /// The catalog mapping [`AssetId`](crate::AssetId)s to their bundled
@@ -105,11 +127,7 @@ impl AssetConfig {
     /// The base URL used to resolve asset URLs, without a trailing `/`.
     #[must_use]
     pub fn base_url(&self) -> &str {
-        match &self.host {
-            #[cfg(feature = "serve")]
-            Host::Serve { .. } => ASSET_ROUTE_PREFIX,
-            Host::External { base_url } => base_url,
-        }
+        self.host.base_url()
     }
 
     /// Writes the hosted URL of `asset` into `write` as
@@ -134,7 +152,7 @@ impl AssetConfig {
     /// requires an application base URL that is missing from `cx`.
     #[track_caller]
     pub fn fmt_url(&self, cx: &Cx, asset: Asset, write: &mut dyn fmt::Write) -> fmt::Result {
-        let Some(bundled) = self.get(asset) else {
+        let Some(url) = self.urls.get(&asset.id()) else {
             panic!("failed to resolve asset {asset:?} in the asset catalog");
         };
         let host = self.base_url();
@@ -142,9 +160,7 @@ impl AssetConfig {
         if url_form(cx) == UrlForm::Absolute && host.starts_with('/') && !host.starts_with("//") {
             write.write_str(topcoat_core::base_url::base_url(cx).as_str())?;
         }
-        write.write_str(host)?;
-        write.write_str("/")?;
-        write!(write, "{}", bundled.encoded_name())
+        write.write_str(url)
     }
 
     /// Returns the hosted URL of `asset` as `{base_url}/{bundled-filename}`,
@@ -333,12 +349,12 @@ content_type = "image/png"
     #[test]
     fn served_assets_get_the_base_url_in_the_absolute_form() {
         let (asset, manifest) = logo();
-        let config = AssetConfig {
-            catalog: manifest.into(),
-            host: Host::Serve {
+        let config = AssetConfig::new(
+            manifest.into(),
+            Host::Serve {
                 dir: PathBuf::new(),
             },
-        };
+        );
 
         assert_eq!(
             config.resolve(&absolute(), asset),

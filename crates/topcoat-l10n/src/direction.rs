@@ -38,14 +38,9 @@ impl Direction {
     /// Returns `ltr` or `rtl` for an HTML `dir` attribute.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
-        self.as_promoted_str()
-    }
-
-    /// Returns a static reference to the direction text for the view writer.
-    pub(crate) const fn as_promoted_str(self) -> &'static &'static str {
         match self {
-            Self::Ltr => &"ltr",
-            Self::Rtl => &"rtl",
+            Self::Ltr => "ltr",
+            Self::Rtl => "rtl",
         }
     }
 }

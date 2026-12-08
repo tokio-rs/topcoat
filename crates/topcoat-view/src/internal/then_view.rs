@@ -6,7 +6,7 @@ use std::{
 use pin_project_lite::pin_project;
 use topcoat_core::error::Result;
 
-use crate::{View, ViewFirst, ViewSwap};
+use crate::{First, Swap, View};
 
 pin_project! {
     /// A [`View`] built from a [`Future`] that resolves to one.
@@ -29,6 +29,20 @@ where
     pub fn new(future: F) -> Self {
         Self::Future { future }
     }
+
+    /// Returns the view the future resolved to.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the future has not resolved.
+    fn view(self: Pin<&mut Self>) -> Pin<&mut V> {
+        match self.project() {
+            ThenViewProj::Future { .. } => {
+                panic!("used a `ThenView` before its first content was ready")
+            }
+            ThenViewProj::View { view } => view,
+        }
+    }
 }
 
 impl<F, V> View for ThenView<F, V>
@@ -36,7 +50,7 @@ where
     F: Future<Output = Result<V>> + Send,
     V: View,
 {
-    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<ViewFirst>> {
+    fn poll_first(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<First>> {
         loop {
             match self.as_mut().project() {
                 ThenViewProj::Future { future } => {
@@ -48,12 +62,15 @@ where
         }
     }
 
-    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<ViewSwap>>> {
-        match self.project() {
-            ThenViewProj::Future { .. } => panic!(
-                "called `.poll_swap` on a `ThenView` that has not yet emitted any `First` content"
-            ),
-            ThenViewProj::View { view } => view.poll_swap(cx),
-        }
+    fn fmt_first(self: Pin<&mut Self>) {
+        self.view().fmt_first();
+    }
+
+    fn poll_swap(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Option<Swap>>> {
+        self.view().poll_swap(cx)
+    }
+
+    fn fmt_swap(self: Pin<&mut Self>) {
+        self.view().fmt_swap();
     }
 }

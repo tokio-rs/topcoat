@@ -5,7 +5,7 @@ use std::{borrow::Cow, fmt, time::SystemTime};
 use http::header::{CONTENT_TYPE, HeaderValue};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use topcoat_core::{base_url::base_url, context::Cx, error::Result};
-use topcoat_view::{Formatter, HtmlContext};
+use topcoat_view::HtmlContext;
 
 use crate::{
     Body,
@@ -88,17 +88,16 @@ impl Sitemap {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
         );
-        let mut f = Formatter::new(&mut xml);
         for url in &self.urls {
             let location = if is_absolute(&url.location) {
                 Cow::Borrowed(url.location.as_str())
             } else {
                 Cow::Owned(base_url(cx).join(&url.location))
             };
-            f.write_str("<url><loc>");
+            xml.push_str("<url><loc>");
             // Text-node escaping applies to XML content just as to HTML.
-            HtmlContext::Text.writer(&mut f).write_str(&location);
-            f.write_str("</loc>");
+            HtmlContext::Text.escape(&location, &mut xml);
+            xml.push_str("</loc>");
             if let Some(last_modified) = url.last_modified {
                 let last_modified = OffsetDateTime::from(last_modified)
                     .format(&Rfc3339)
@@ -107,14 +106,14 @@ impl Sitemap {
                             "a last modified time is outside the representable range",
                         )
                     })?;
-                f.write_str("<lastmod>");
-                f.write_str(&last_modified);
-                f.write_str("</lastmod>");
+                xml.push_str("<lastmod>");
+                xml.push_str(&last_modified);
+                xml.push_str("</lastmod>");
             }
             if let Some(change_frequency) = url.change_frequency {
-                f.write_str("<changefreq>");
-                f.write_str(change_frequency.as_str());
-                f.write_str("</changefreq>");
+                xml.push_str("<changefreq>");
+                xml.push_str(change_frequency.as_str());
+                xml.push_str("</changefreq>");
             }
             if let Some(priority) = url.priority {
                 if !(0.0..=1.0).contains(&priority) {
@@ -122,13 +121,13 @@ impl Sitemap {
                         InvalidSitemapError::new("a priority must be between 0.0 and 1.0").into(),
                     );
                 }
-                f.write_str("<priority>");
-                f.write_str(&priority.to_string());
-                f.write_str("</priority>");
+                xml.push_str("<priority>");
+                xml.push_str(&priority.to_string());
+                xml.push_str("</priority>");
             }
-            f.write_str("</url>\n");
+            xml.push_str("</url>\n");
         }
-        f.write_str("</urlset>\n");
+        xml.push_str("</urlset>\n");
         Ok(xml)
     }
 }

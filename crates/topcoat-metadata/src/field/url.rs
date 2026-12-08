@@ -10,7 +10,7 @@ use topcoat_core::{
 #[cfg(feature = "router")]
 use topcoat_router::{Href, HrefTarget, request::uri};
 #[cfg(feature = "view")]
-use topcoat_view::{AttributeValueViewParts, PartsWriter};
+use topcoat_view::{AttributeValueFragment, Formatter};
 
 /// A metadata URL that points to a page or an image.
 ///
@@ -96,34 +96,70 @@ impl From<Asset> for Url {
 /// Renders the URL in an HTML attribute using the view's [URL form](url_form).
 /// For example, `<link rel="canonical" href=(canonical)>`.
 #[cfg(feature = "view")]
-impl AttributeValueViewParts for &Url {
+impl AttributeValueFragment for &Url {
     fn attribute_present(&self) -> bool {
         true
     }
 
-    fn into_view_parts(self, cx: &Cx, parts: &mut PartsWriter<'_>) {
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
         match self {
-            Url::Str(Cow::Borrowed(url)) => {
-                push_base(cx, url, parts);
-                parts.push_static_str(url);
-            }
-            Url::Str(Cow::Owned(url)) => {
-                push_base(cx, url, parts);
-                parts.push_str(url);
+            Url::Str(url) => {
+                write_base(cx, url, f);
+                f.write_str(url);
             }
             #[cfg(feature = "router")]
             Url::Current => {
                 let path = uri(cx).path();
-                push_base(cx, path, parts);
-                parts.push_str(path);
+                write_base(cx, path, f);
+                f.write_str(path);
             }
             #[cfg(feature = "router")]
             Url::Route(target) => {
-                AttributeValueViewParts::into_view_parts(Href::new(*target, ()), cx, parts);
+                AttributeValueFragment::fmt(Href::new(*target, ()), cx, f);
             }
             #[cfg(feature = "asset")]
             Url::Asset(asset) => {
-                AttributeValueViewParts::into_view_parts(*asset, cx, parts);
+                AttributeValueFragment::fmt(*asset, cx, f);
+            }
+        }
+    }
+}
+
+/// A [`Url`] that renders in the absolute form in an HTML attribute,
+/// whatever [URL form](url_form) the view uses.
+#[cfg(feature = "view")]
+pub(crate) struct AbsoluteUrl<'a>(pub(crate) &'a Url);
+
+#[cfg(feature = "view")]
+impl AttributeValueFragment for AbsoluteUrl<'_> {
+    fn attribute_present(&self) -> bool {
+        true
+    }
+
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        match self.0 {
+            Url::Str(url) => {
+                if is_site_relative(url) {
+                    f.write_str(base_url(cx).as_str());
+                }
+                f.write_str(url);
+            }
+            #[cfg(feature = "router")]
+            Url::Current => {
+                let path = uri(cx).path();
+                if is_site_relative(path) {
+                    f.write_str(base_url(cx).as_str());
+                }
+                f.write_str(path);
+            }
+            #[cfg(feature = "router")]
+            Url::Route(target) => {
+                AttributeValueFragment::fmt(Href::new(*target, ()).absolute(), cx, f);
+            }
+            // An asset takes its form from the context.
+            #[cfg(feature = "asset")]
+            Url::Asset(asset) => {
+                AttributeValueFragment::fmt(*asset, &cx.with(UrlForm::Absolute), f);
             }
         }
     }
@@ -139,19 +175,24 @@ fn in_form<'a>(cx: &Cx, url: Cow<'a, str>) -> Cow<'a, str> {
     }
 }
 
-/// Writes the base URL into the view when `url` needs that prefix.
+/// Writes the base URL to `f` when `url` needs that prefix.
 #[cfg(feature = "view")]
-fn push_base(cx: &Cx, url: &str, parts: &mut PartsWriter<'_>) {
+fn write_base(cx: &Cx, url: &str, f: &mut Formatter<'_>) {
     if needs_base(cx, url) {
-        parts.push_str(base_url(cx).as_str());
+        f.write_str(base_url(cx).as_str());
     }
 }
 
 /// Checks whether `url` needs a base URL to match the form requested by `cx`.
-///
-/// Only paths starting with a single `/` need the prefix. The base URL has
-/// no trailing slash, so it can go directly before the path.
 fn needs_base(cx: &Cx, url: &str) -> bool {
+    url_form(cx) == UrlForm::Absolute && is_site_relative(url)
+}
+
+/// Checks whether `url` is a path relative to the site root.
+///
+/// Only these paths take a base URL in the absolute form. The base URL has
+/// no trailing slash, so it can go directly before the path.
+fn is_site_relative(url: &str) -> bool {
     // `//host/path` is relative to the scheme only, not to the site root.
-    url_form(cx) == UrlForm::Absolute && url.starts_with('/') && !url.starts_with("//")
+    url.starts_with('/') && !url.starts_with("//")
 }
