@@ -26,10 +26,12 @@ topcoat-router = { workspace = true, optional = true }
 topcoat-view.workspace = true
 topcoat-view-macro.workspace = true
 
+memchr.workspace = true
 pin-project-lite = { workspace = true, optional = true }
 ref-cast.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+xxhash-rust = { workspace = true, features = ["const_xxh3"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 topcoat-router = { workspace = true, optional = true, features = ["websocket"] }

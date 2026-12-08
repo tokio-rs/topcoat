@@ -2,6 +2,7 @@
 
 mod arguments;
 mod bind_attribute;
+mod client;
 mod connection;
 mod event_handler;
 #[doc(hidden)]
@@ -22,6 +23,7 @@ mod signal;
 
 pub use arguments::*;
 pub use bind_attribute::*;
+pub use client::*;
 pub use connection::*;
 pub use event_handler::*;
 pub use js::*;
