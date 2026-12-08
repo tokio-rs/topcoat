@@ -8,8 +8,8 @@ use topcoat_core_grammar::common::{ParseOption, lenient};
 
 use crate::{
     template::{
-        MatchArmBody, RuntimeExprParen, TemplateBlock, TemplateBreak, TemplateContinue, TemplateIf,
-        TemplateLocal, TemplateMatch,
+        MatchArmBody, TemplateBlock, TemplateBreak, TemplateContinue, TemplateIf, TemplateLocal,
+        TemplateMatch,
     },
     view::{
         Component, DocumentType, Element, ForLoop, Nodes,
@@ -25,7 +25,6 @@ pub enum Node {
     Element(Box<Element>),
     Component(Component),
     Expr(lenient::ExprParen),
-    RuntimeExpr(RuntimeExprParen),
     If(Box<TemplateIf<Nodes>>),
     Local(TemplateLocal),
     ForLoop(ForLoop),
@@ -59,7 +58,6 @@ impl LowerView for Node {
             Self::Element(inner) => inner.lower(builder),
             Self::Component(inner) => inner.lower(builder),
             Self::Expr(inner) => builder.expr(ExprKind::Node, inner.expr.to_token_stream()),
-            Self::RuntimeExpr(inner) => inner.lower(builder),
             Self::If(inner) => inner.lower(builder),
             Self::Local(inner) => inner.lower(builder),
             Self::ForLoop(inner) => inner.lower(builder),
@@ -79,8 +77,6 @@ impl Parse for Node {
             Self::DocumentType(input.parse()?)
         } else if Element::peek(input) {
             Self::Element(input.parse()?)
-        } else if RuntimeExprParen::peek(input) {
-            Self::RuntimeExpr(input.parse()?)
         } else if lenient::ExprParen::peek(input) {
             Self::Expr(input.parse()?)
         } else if TemplateIf::<Nodes>::peek(input) {
@@ -126,7 +122,6 @@ impl topcoat_core_grammar::common::pretty::PrettyPrint for Node {
             Self::Element(inner) => inner.pretty_print(printer),
             Self::Component(inner) => inner.pretty_print(printer),
             Self::Expr(inner) => inner.pretty_print(printer),
-            Self::RuntimeExpr(inner) => inner.pretty_print(printer),
             Self::If(inner) => inner.pretty_print(printer),
             Self::Local(inner) => inner.pretty_print(printer),
             Self::ForLoop(inner) => inner.pretty_print(printer),
@@ -160,7 +155,6 @@ mod tests {
         assert!(matches!(parse("<br>"), Node::Element(_)));
         assert!(matches!(parse("foo()"), Node::Component(_)));
         assert!(matches!(parse("(value)"), Node::Expr(_)));
-        assert!(matches!(parse("(#[client] value)"), Node::RuntimeExpr(_)));
         assert!(matches!(parse(r#"if a { "x" }"#), Node::If(_)));
         assert!(matches!(parse(r"let a = 1;"), Node::Local(_)));
         assert!(matches!(parse(r"for x in xs { (x) }"), Node::ForLoop(_)));

@@ -149,16 +149,9 @@ mod tests {
     #[test]
     fn dispatches_each_variant() {
         assert!(matches!(parse(r#"foo="bar""#), AttributeNode::Attribute(_)));
-        assert!(matches!(
-            parse(r"foo=(#[client] bar)"),
-            AttributeNode::Attribute(_),
-        ));
+        assert!(matches!(parse(r"foo=(bar)"), AttributeNode::Attribute(_)));
         assert!(matches!(
             parse(r"@foo=(bar)"),
-            AttributeNode::EventHandler(_),
-        ));
-        assert!(matches!(
-            parse(r"@foo=(#[client] bar)"),
             AttributeNode::EventHandler(_),
         ));
         assert!(matches!(

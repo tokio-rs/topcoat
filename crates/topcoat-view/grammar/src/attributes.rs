@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn collects_sibling_nodes_in_order() {
-        let attrs = parse(r#"class="button" id=(id) value=(#[client] value) @input="handle()""#);
+        let attrs = parse(r#"class="button" id=(id) value=(value) @input="handle()""#);
         assert_eq!(attrs.items.len(), 4);
         assert!(matches!(attrs.items[0], AttributeNode::Attribute(_)));
         assert!(matches!(attrs.items[1], AttributeNode::Attribute(_)));

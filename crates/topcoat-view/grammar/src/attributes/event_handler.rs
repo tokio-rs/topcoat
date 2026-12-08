@@ -4,29 +4,28 @@ use syn::{
     LitStr, Token,
     parse::{Parse, ParseStream},
 };
-use topcoat_core_grammar::common::{ParseOption, paths::topcoat_runtime};
+use topcoat_core_grammar::common::{ParseOption, lenient, paths::topcoat_runtime};
 
 use crate::{
     attributes::{
         AttributeKey,
         hir::{AttributeBuilder, LowerAttribute},
     },
-    template::TemplateOrRuntimeExpr,
     view::hir::{ExprKind, LowerView, ViewBuilder},
 };
 
-/// The value attached to an [`EventHandler`]. Either a Rust expression
-/// (`(expr)` or `(#[client] expr)`) compiled to a handler, or a string literal holding
-/// raw JavaScript that runs on the event.
+/// The value attached to an [`EventHandler`]. Either a parenthesized Rust
+/// expression (`(expr)`) that evaluates to the handler, or a string literal
+/// holding raw JavaScript that runs on the event.
 pub enum EventHandlerValue {
-    Expr(Box<TemplateOrRuntimeExpr>),
+    Expr(Box<lenient::ExprParen>),
     LitStr(LitStr),
 }
 
 impl Parse for EventHandlerValue {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let lookahead = input.lookahead1();
-        if TemplateOrRuntimeExpr::peek(input) {
+        if lenient::ExprParen::peek(input) {
             Ok(Self::Expr(input.parse()?))
         } else if lookahead.peek(LitStr) {
             Ok(Self::LitStr(input.parse()?))
@@ -55,8 +54,7 @@ impl topcoat_core_grammar::common::pretty::PrettyPrint for EventHandlerValue {
     }
 }
 
-/// An `@name=(expr)`, `@name=(#[client] expr)`, or `@name="js"` attribute: a
-/// DOM event handler.
+/// An `@name=(expr)` or `@name="js"` attribute: a DOM event handler.
 pub struct EventHandler {
     pub at: Token![@],
     pub key: AttributeKey,
@@ -77,13 +75,11 @@ impl LowerView for EventHandler {
                 builder.str_unescaped("\"");
             }
             EventHandlerValue::Expr(value) => {
+                let expr = &value.expr;
                 builder.expr(
                     ExprKind::Attributes,
                     quote! {
-                        #topcoat_runtime::EventHandler::new(
-                            #key,
-                            #value,
-                        )
+                        #topcoat_runtime::EventHandler::new(#key, #expr)
                     },
                 );
             }
@@ -169,22 +165,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_template_expr_value() {
+    fn parses_expr_value() {
         let handler = parse("@click=(handler)");
         assert!(matches!(handler.key, AttributeKey::Ident(_)));
-        let EventHandlerValue::Expr(expr) = &handler.value else {
-            panic!("expected expression value");
-        };
-        assert!(matches!(**expr, TemplateOrRuntimeExpr::Template(_)));
-    }
-
-    #[test]
-    fn parses_runtime_expr_value() {
-        let handler = parse("@click=(#[client] handler)");
-        let EventHandlerValue::Expr(expr) = &handler.value else {
-            panic!("expected expression value");
-        };
-        assert!(matches!(**expr, TemplateOrRuntimeExpr::Runtime(_)));
+        assert!(matches!(handler.value, EventHandlerValue::Expr(_)));
     }
 
     #[test]

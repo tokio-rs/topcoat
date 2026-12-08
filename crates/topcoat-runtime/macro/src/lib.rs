@@ -11,12 +11,6 @@ pub fn client(attr: TokenStream, input: TokenStream) -> TokenStream {
     }
 }
 
-#[proc_macro]
-pub fn client_expr(tokens: TokenStream) -> TokenStream {
-    let parsed = syn::parse_macro_input!(tokens as topcoat_runtime_grammar::client::ClientInput);
-    quote! { #parsed }.into()
-}
-
 #[doc = include_str!("../docs/expr.md")]
 #[proc_macro]
 pub fn expr(tokens: TokenStream) -> TokenStream {

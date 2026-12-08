@@ -1,10 +1,10 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod arguments;
-mod bind_attribute;
 mod client;
 mod connection;
 mod event_handler;
+mod expr;
 #[doc(hidden)]
 pub mod internal;
 mod js;
@@ -22,10 +22,10 @@ mod shard_scope;
 mod signal;
 
 pub use arguments::*;
-pub use bind_attribute::*;
 pub use client::*;
 pub use connection::*;
 pub use event_handler::*;
+pub use expr::*;
 pub use js::*;
 #[cfg(feature = "router")]
 pub use layer::*;

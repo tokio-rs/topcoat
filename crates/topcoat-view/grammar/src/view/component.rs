@@ -1,7 +1,5 @@
 use std::collections::HashSet;
 
-use proc_macro2::TokenStream;
-use quote::ToTokens;
 use syn::{
     Ident, Path, Token, parenthesized,
     parse::{Parse, ParseStream},
@@ -9,12 +7,9 @@ use syn::{
 };
 use topcoat_core_grammar::common::{ParseOption, lenient};
 
-use crate::{
-    template::RuntimeExpr,
-    view::{
-        Nodes,
-        hir::{LowerView, ViewBuilder},
-    },
+use crate::view::{
+    Nodes,
+    hir::{LowerView, ViewBuilder},
 };
 
 /// A component invocation, written as `path(name: value, ..., child_node child_node ...)`.
@@ -29,49 +24,13 @@ pub struct Component {
     pub children: Nodes,
 }
 
-/// A `name: value` entry in a component's argument list.
+/// A `name: value` entry in a component's argument list. The value is a Rust
+/// expression, which ends at the next `,`.
 #[derive(Clone)]
 pub struct NamedArg {
     pub ident: Ident,
     pub colon: Token![:],
-    pub value: NamedArgValue,
-}
-
-/// The value of a [`NamedArg`]. Either a plain Rust expression, which ends at
-/// the next `,`, or the same marked with `#[client]` as a runtime expression.
-#[derive(Clone)]
-pub enum NamedArgValue {
-    Expr(lenient::Expr),
-    Runtime(RuntimeExpr),
-}
-
-impl Parse for NamedArgValue {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        if RuntimeExpr::peek(input) {
-            Ok(Self::Runtime(input.parse()?))
-        } else {
-            Ok(Self::Expr(input.parse()?))
-        }
-    }
-}
-
-impl ToTokens for NamedArgValue {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        match self {
-            Self::Expr(inner) => inner.to_tokens(tokens),
-            Self::Runtime(inner) => inner.to_tokens(tokens),
-        }
-    }
-}
-
-#[cfg(feature = "pretty")]
-impl topcoat_core_grammar::common::pretty::PrettyPrint for NamedArgValue {
-    fn pretty_print(&self, printer: &mut topcoat_core_grammar::common::pretty::Printer<'_>) {
-        match self {
-            Self::Expr(inner) => inner.pretty_print(printer),
-            Self::Runtime(inner) => inner.pretty_print(printer),
-        }
-    }
+    pub value: lenient::Expr,
 }
 
 impl LowerView for Component {
@@ -109,7 +68,7 @@ impl Parse for Component {
                         ));
                     }
                     let colon: Token![:] = content.parse()?;
-                    let value: NamedArgValue = content.parse()?;
+                    let value: lenient::Expr = content.parse()?;
                     named_args.push(NamedArg {
                         ident,
                         colon,
@@ -226,20 +185,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_runtime_named_arg() {
-        let component = parse(r"button(label: #[client] count.get() + 1, size: 2)");
-        assert_eq!(component.named_args.len(), 2);
-        assert!(matches!(
-            component.named_args[0].value,
-            NamedArgValue::Runtime(_),
-        ));
-        assert!(matches!(
-            component.named_args[1].value,
-            NamedArgValue::Expr(_),
-        ));
-    }
-
-    #[test]
     fn parses_named_args_then_children() {
         let component = parse(r#"button(prop1: 5, prop2: 6, <div>"foo"</div><div>"bar"</div>)"#);
         assert_eq!(component.named_args.len(), 2);
@@ -270,7 +215,6 @@ mod tests {
     #[test]
     fn children_need_a_comma_after_the_last_named_arg() {
         assert!(syn::parse_str::<Component>(r#"card(title: name "child")"#).is_err());
-        assert!(syn::parse_str::<Component>(r#"card(title: $(name) "child")"#).is_err());
     }
 
     #[test]
