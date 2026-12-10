@@ -85,7 +85,7 @@ Pass `--no-interactive` to ensure the command never asks questions. It fails if 
 topcoat new my-app --minimal --no-interactive --no-git
 ```
 
-When no interactive terminal is available, the command also requires a destination and all feature choices. It does not silently choose a preset.
+When no interactive terminal is available, the command also requires a destination and enough flags to resolve every feature choice, or a preset. Some choices can be inferred: for example, `--no-tailwind` implies `--no-ui` if no UI choice was supplied. The command reports any choices that remain missing instead of silently choosing a preset.
 
 ## Run the app
 
