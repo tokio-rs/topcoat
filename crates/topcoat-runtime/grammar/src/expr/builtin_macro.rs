@@ -104,7 +104,10 @@ impl RawMacro {
         js: &mut Js,
         names: &mut NameResolver,
     ) -> syn::Result<()> {
-        self.interpolate_js(js, names)?;
+        let interpolated = self.interpolate_js(js, names)?;
+        // Count each local in the JavaScript as used in Rust too, so that it
+        // does not warn as unused. `let _` neither moves nor reads it.
+        let uses = quote! { #(let _ = #interpolated;)* };
 
         match &self.rust {
             Some(rust_expr) => {
@@ -115,6 +118,7 @@ impl RawMacro {
                 // imported constant.
                 let into_real = quote!(#topcoat_runtime::Surrogate::into_real);
                 quote! {{
+                    #uses
                     #(
                         let #locals = #into_real(#locals);
                     )*
@@ -123,9 +127,10 @@ impl RawMacro {
                 .to_tokens(rust);
             }
             None => {
-                quote! {
+                quote! {{
+                    #uses
                     ::core::panic!("raw! needs a Rust expression to run on the server")
-                }
+                }}
                 .to_tokens(rust);
             }
         }
@@ -133,7 +138,9 @@ impl RawMacro {
         Ok(())
     }
 
-    fn interpolate_js(&self, js: &mut Js, names: &mut NameResolver) -> syn::Result<()> {
+    /// Writes the JavaScript and returns the locals interpolated into it.
+    fn interpolate_js(&self, js: &mut Js, names: &mut NameResolver) -> syn::Result<Vec<Ident>> {
+        let mut locals = Vec::new();
         let input = self.js.value();
         let mut rest = input.as_str();
 
@@ -153,7 +160,13 @@ impl RawMacro {
             })?;
 
             match names.resolve(&ident) {
-                ResolvedIdent::Local { js_name, .. } => js.push_str(&js_name),
+                ResolvedIdent::Local {
+                    js_name,
+                    rust_ident,
+                } => {
+                    js.push_str(&js_name);
+                    locals.push(rust_ident);
+                }
                 ResolvedIdent::External { rust_ident } => js.expression(&rust_ident),
             }
 
@@ -161,7 +174,7 @@ impl RawMacro {
         }
 
         js.push_str(rest);
-        Ok(())
+        Ok(locals)
     }
 }
 

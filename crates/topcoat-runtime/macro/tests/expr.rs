@@ -470,3 +470,18 @@ async fn signal_reads_and_raw_fallbacks_keep_bindings_but_not_server_dependencie
     assert!(html.contains("data-topcoat-on:input="), "{html}");
     assert!(!html.contains("::topcoat::dep("), "{html}");
 }
+
+#[test]
+#[deny(unused_variables)]
+fn raw_interpolations_use_their_locals() {
+    let _ = expr!(|e: Event| {
+        let value = e.target.value;
+        raw!("console.log(String(${value}));", ());
+    });
+    let _ = expr!(|e: Event| {
+        let value = e.target.value;
+        let moved = value;
+        raw!("console.log(String(${value}), String(${moved}));", ());
+    });
+    let _ = expr!(|e: Event| raw!("console.log(${e});"));
+}
