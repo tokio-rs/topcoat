@@ -267,7 +267,7 @@ impl AttributeValueFragment for DateTime {
 
 #[cfg(feature = "jiff")]
 mod jiff_impls {
-    use jiff::{Timestamp, Zoned, civil, tz::TimeZone};
+    use jiff::{Timestamp, ZonedDateTime, civil, tz::TimeZone};
 
     use super::{Date, DateTime, Time, Value};
 
@@ -309,24 +309,24 @@ mod jiff_impls {
     }
 
     /// Uses the date and time of day in the value's time zone.
-    impl From<&Zoned> for DateTime {
-        fn from(value: &Zoned) -> Self {
+    impl From<&ZonedDateTime> for DateTime {
+        fn from(value: &ZonedDateTime) -> Self {
             Self::from(value.datetime())
         }
     }
 
     /// Uses the date and time of day in the value's time zone.
-    impl From<Zoned> for DateTime {
-        fn from(value: Zoned) -> Self {
+    impl From<ZonedDateTime> for DateTime {
+        fn from(value: ZonedDateTime) -> Self {
             Self::from(&value)
         }
     }
 
-    /// Uses the date and time of day in UTC. Convert the timestamp to a [`Zoned`] to
+    /// Uses the date and time of day in UTC. Convert the timestamp to a [`ZonedDateTime`] to
     /// show another time zone.
     impl From<Timestamp> for DateTime {
         fn from(value: Timestamp) -> Self {
-            Self::from(value.to_zoned(TimeZone::UTC))
+            Self::from(value.to_zoned_datetime(TimeZone::UTC))
         }
     }
 }
@@ -422,10 +422,13 @@ mod tests {
     fn converts_from_jiff() {
         let civil = jiff::civil::date(2026, 10, 12).at(14, 5, 9, 0);
         assert_eq!(DateTime::from(civil), date_time());
-        let timestamp = civil.to_zoned(jiff::tz::TimeZone::UTC).unwrap().timestamp();
+        let timestamp = civil
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .unwrap()
+            .timestamp();
         assert_eq!(DateTime::from(timestamp), date_time());
         let zoned = civil
-            .to_zoned(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)))
+            .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)))
             .unwrap();
         assert_eq!(DateTime::from(&zoned), date_time());
     }

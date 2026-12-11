@@ -81,8 +81,8 @@ macro_rules! from_jiff {
 
 #[cfg(all(feature = "datetime", feature = "jiff"))]
 from_jiff!(
-    jiff::civil::Date jiff::civil::DateTime jiff::civil::Time jiff::Timestamp jiff::Zoned
-    &jiff::Zoned
+    jiff::civil::Date jiff::civil::DateTime jiff::civil::Time jiff::Timestamp
+    jiff::ZonedDateTime &jiff::ZonedDateTime
 );
 
 impl<'a> From<Cow<'a, str>> for Argument<'a> {

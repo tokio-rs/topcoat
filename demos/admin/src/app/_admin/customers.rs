@@ -13,7 +13,7 @@ use topcoat::{
 
 use super::Section;
 use crate::{
-    app::_common::money,
+    app::_common::{money, to_jiff1},
     components::{
         avatar::{AvatarSize, avatar, avatar_fallback},
         button::{ButtonSize, ButtonVariant, button},
@@ -243,7 +243,7 @@ async fn customer_rows(
                         table_cell(
                             attrs: attributes! { class="text-muted-foreground" },
                             <time datetime=(customer.joined_at.to_string())>
-                                (DateTime::from(customer.joined_at).date_style(
+                                (DateTime::from(to_jiff1(customer.joined_at)).date_style(
                                     DateTimeStyle::Medium,
                                 ))
                             </time>

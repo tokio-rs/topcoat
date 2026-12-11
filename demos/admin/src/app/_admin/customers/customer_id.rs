@@ -15,7 +15,7 @@ use crate::{
             Crumb,
             orders::{item_count, order_id, status_badge, time_ago},
         },
-        _common::{money, timestamp},
+        _common::{money, timestamp, to_jiff1},
     },
     components::{
         avatar::{AvatarSize, avatar, avatar_fallback},
@@ -69,7 +69,7 @@ pub async fn page(cx: &Cx) -> Result<impl View> {
                     detail(
                         data: iconify_icon!("lucide:calendar"),
                         <time datetime=(customer.joined_at.to_string())>
-                            (t!(customer_since, date: customer.joined_at))
+                            (t!(customer_since, date: to_jiff1(customer.joined_at)))
                         </time>
                     )
                 </div>

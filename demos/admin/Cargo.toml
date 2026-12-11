@@ -6,7 +6,9 @@ publish = false
 
 [dependencies]
 argon2.workspace = true
-jiff.workspace = true
+# Toasty 0.11 models require jiff 0.2; the l10n integration uses jiff 1.
+jiff = "0.2"
+jiff1 = { package = "jiff", version = "1" }
 serde = { workspace = true, features = ["derive"] }
 toasty = { workspace = true, features = ["jiff", "migration", "sqlite"] }
 toasty-cli.workspace = true

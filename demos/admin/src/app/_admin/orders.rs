@@ -14,7 +14,7 @@ use topcoat::{
 
 use super::Section;
 use crate::{
-    app::_common::{money, timestamp},
+    app::_common::{money, timestamp, to_jiff1},
     components::{
         avatar::{AvatarSize, avatar, avatar_fallback},
         badge::{BadgeVariant, badge},
@@ -402,7 +402,7 @@ pub(super) async fn time_ago(cx: &Cx, timestamp: Timestamp) -> Result<impl View>
         } else if minutes < 7 * 24 * 60 {
             (t!(days_ago, count: minutes / (24 * 60)))
         } else {
-            (DateTime::from(timestamp).date_style(DateTimeStyle::Medium))
+            (DateTime::from(to_jiff1(timestamp)).date_style(DateTimeStyle::Medium))
         }
     })
 }
