@@ -93,8 +93,8 @@ Change into the generated directory and follow the printed next steps. If the ap
 
 ```sh
 cd my-app
-cargo run -- toasty migration generate
-cargo run -- toasty migration apply
+cargo run -- toasty migrate generate
+cargo run -- toasty migrate apply
 topcoat dev
 ```
 

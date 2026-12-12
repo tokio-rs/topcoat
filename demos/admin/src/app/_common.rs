@@ -12,13 +12,6 @@ use topcoat::{
 
 use crate::features::{catalog::Money, user::Role};
 
-/// Converts the demo's jiff 0.2 timestamps to the jiff 1 type used by `topcoat`'s
-/// l10n integration. Toasty 0.11 model fields require jiff 0.2.
-pub(crate) fn to_jiff1(at: jiff::Timestamp) -> jiff1::Timestamp {
-    jiff1::Timestamp::new(at.as_second(), at.subsec_nanosecond())
-        .expect("a jiff timestamp is within range")
-}
-
 messages!("{mod}/l10n/{locale}.ftl");
 
 /// Formats an amount in the request's language, such as `$1,234.50`.
@@ -37,7 +30,7 @@ pub fn money_input(amount: Money) -> Number {
 
 /// Formats the date and time of day of `at` in UTC, such as `Oct 12, 2026, 2:05 PM UTC`.
 pub fn timestamp(at: Timestamp) -> Translation<'static> {
-    t!(timestamp, at: to_jiff1(at))
+    t!(timestamp, at)
 }
 
 pub fn role_label(role: Role) -> Translation<'static> {

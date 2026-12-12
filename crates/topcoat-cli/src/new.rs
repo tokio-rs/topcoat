@@ -116,8 +116,8 @@ impl NewCommand {
         if let DatabaseSetup::Toasty { .. } = resolution.options.database
             && resolution.options.example
         {
-            steps.push("cargo run -- toasty migration generate".to_string());
-            steps.push("cargo run -- toasty migration apply".to_string());
+            steps.push("cargo run -- toasty migrate generate".to_string());
+            steps.push("cargo run -- toasty migrate apply".to_string());
         }
         steps.push("topcoat dev".to_string());
         cliclack::outro_note("Next steps", steps.join("\n")).ok();

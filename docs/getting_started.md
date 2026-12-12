@@ -30,8 +30,8 @@ Omit `--recommended` to select features interactively, or use `--minimal` for a 
 The recommended setup includes database models. Generate and apply a migration to create their tables:
 
 ```sh
-cargo run -- toasty migration generate
-cargo run -- toasty migration apply
+cargo run -- toasty migrate generate
+cargo run -- toasty migrate apply
 ```
 
 Run these commands again after changing a model. SQLite stores the data in `data.db`. Apps without database models, including the minimal preset, can skip this step.

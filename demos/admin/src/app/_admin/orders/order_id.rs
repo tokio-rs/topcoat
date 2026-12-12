@@ -16,7 +16,7 @@ use super::{status_badge, t};
 use crate::{
     app::{
         _admin::{Crumb, customers::customer_id},
-        _common::{money, to_jiff1},
+        _common::money,
     },
     components::{
         avatar::{avatar, avatar_fallback},
@@ -60,7 +60,7 @@ pub async fn page(cx: &Cx) -> Result<impl View> {
                 </div>
                 <p class="text-sm text-muted-foreground">
                     <time datetime=(order.placed_at.to_string())>
-                        (t!(placed_on, date: to_jiff1(order.placed_at)))
+                        (t!(placed_on, date: order.placed_at))
                     </time>
                 </p>
             </div>
@@ -246,7 +246,7 @@ async fn customer_details(cx: &Cx, id: u64) -> Result<impl View> {
                     <dt class="text-muted-foreground">(t!(customer_since))</dt>
                     <dd>
                         <time datetime=(customer.joined_at.to_string())>
-                            (DateTime::from(to_jiff1(customer.joined_at)).date_style(
+                            (DateTime::from(customer.joined_at).date_style(
                                 DateTimeStyle::Medium,
                             ))
                         </time>

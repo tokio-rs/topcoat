@@ -15,10 +15,16 @@ async fn main() {
 {%- if toasty %}
     let db = db::connect().await.unwrap();
 
-    // `cargo run -- toasty migration <command>` manages the database schema.
+    // `cargo run -- toasty migrate <command>` manages the database schema.
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().is_some_and(|arg| arg == "toasty") {
-        if let Err(error) = toasty_cli::ToastyCli::new(db).parse_from(args).await {
+        args.next();
+        let cli_args = std::iter::once("toasty".to_owned())
+            .chain(args)
+            .collect::<Vec<_>>();
+        // The CLI needs its own runtime, so run it on a separate thread.
+        let result = std::thread::spawn(move || toasty_cli::run_from(cli_args)).join();
+        if let Err(error) = result.expect("the Toasty CLI does not panic") {
             eprintln!("{error:#}");
             std::process::exit(1);
         }

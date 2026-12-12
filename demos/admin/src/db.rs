@@ -1,13 +1,10 @@
 use std::time::Duration;
 
 use toasty::{Db, migration::MigrationSet};
-use toasty_cli::{Config, MigrationConfig, ToastyCli};
 use topcoat::context::{Cx, context};
 
 /// Use the package directory so the database path does not depend on where the app starts.
 const DATABASE_URL: &str = concat!("sqlite:", env!("CARGO_MANIFEST_DIR"), "/data.db");
-
-const MIGRATIONS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/toasty");
 
 const LATENCY: Duration = Duration::from_millis(500);
 
@@ -23,11 +20,6 @@ pub async fn connect() -> toasty::Result<Db> {
 pub async fn migrate(db: &Db) -> toasty::Result<()> {
     MIGRATIONS.apply(db).await?;
     Ok(())
-}
-
-pub fn cli(db: Db) -> ToastyCli {
-    let config = Config::new().migration(MigrationConfig::new().path(MIGRATIONS_DIR));
-    ToastyCli::with_config(db, config)
 }
 
 pub fn db(cx: &Cx) -> Db {
