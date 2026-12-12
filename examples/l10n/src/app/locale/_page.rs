@@ -1,4 +1,4 @@
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use topcoat::{
     Result,
     context::Cx,
@@ -27,9 +27,9 @@ pub async fn page(cx: &Cx) -> Result<impl View> {
             }
         </ul>
 
-        // `jiff` values format as dates. `Zoned::now` is the current date and time in
+        // `jiff` values format as dates. `ZonedDateTime::now` is the current date and time in
         // the server's time zone.
-        <p>(t!(today, date: Zoned::now()))</p>
+        <p>(t!(today, date: ZonedDateTime::now()))</p>
 
         // `search.placeholder` is the `.placeholder` attribute of the `search` message.
         <input

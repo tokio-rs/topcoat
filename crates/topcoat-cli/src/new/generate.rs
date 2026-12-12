@@ -25,7 +25,7 @@ const TOKIO_VERSION: &str = "1.51.1";
 /// The `serde` version generated applications depend on.
 const SERDE_VERSION: &str = "1";
 /// The `toasty` and `toasty-cli` version generated applications depend on.
-const TOASTY_VERSION: &str = "0.11";
+const TOASTY_VERSION: &str = "0.12";
 /// The Iconify set the home page renders an example icon from.
 const EXAMPLE_ICON_SET: &str = "lucide";
 /// The stylesheet at the package root: plain CSS, the Tailwind input, or the UI theme.
@@ -563,6 +563,12 @@ pub fn generate(name: &PackageName, options: &ProjectOptions) -> Result<ProjectP
     }
 
     plan.add("Cargo.toml", manifest.render())?;
+    if toasty {
+        plan.add(
+            "Toasty.toml",
+            include_str!("templates/storage/toasty/Toasty.toml"),
+        )?;
+    }
     plan.add(".gitignore", render(&Gitignore { toasty })?)?;
     plan.add(
         "README.md",
@@ -863,7 +869,11 @@ mod tests {
                 .unwrap()
                 .contains("toasty::Model")
         );
-        assert!(file(&plan, "src/main.rs").unwrap().contains("ToastyCli"));
+        assert!(
+            file(&plan, "src/main.rs")
+                .unwrap()
+                .contains("toasty_cli::run_from")
+        );
         assert!(file(&plan, ".gitignore").unwrap().contains("data.db"));
     }
 

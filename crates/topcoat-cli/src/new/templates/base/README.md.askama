@@ -19,8 +19,8 @@ After adding or changing a Toasty model, generate a migration and apply it:
 {%- endif %}
 
 ```sh
-cargo run -- toasty migration generate
-cargo run -- toasty migration apply
+cargo run -- toasty migrate generate
+cargo run -- toasty migrate apply
 ```
 {%- if example %}
 

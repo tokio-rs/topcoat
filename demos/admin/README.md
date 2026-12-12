@@ -44,7 +44,7 @@ Each page module and the custom components keep their [Fluent](https://projectfl
 When you change a model, run this from the repository root to generate a migration:
 
 ```sh
-cargo run -p admin -- toasty migration generate --name <name>
+cargo run -p admin -- toasty migrate generate --name <name>
 ```
 
 Rebuild and restart the app to apply the new migration. Migrations are included in the compiled app.
