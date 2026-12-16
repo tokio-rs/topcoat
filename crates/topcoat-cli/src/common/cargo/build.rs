@@ -13,13 +13,19 @@ use super::{
     messages::Messages, metadata::Metadata, progress::ProgressScanner, stderr::StderrTail,
 };
 
-/// Which target `cargo build` compiles and with which profile.
+/// Which target `cargo build` compiles, with which profile, features and target triple.
 #[derive(Clone, Default)]
 pub struct BuildOpts {
     pub bin: Option<String>,
     pub package: Option<String>,
     /// The cargo profile to build with, or `None` for the default (`dev`).
     pub profile: Option<String>,
+    /// Feature lists to activate, each passed to cargo as one `--features` value.
+    pub features: Vec<String>,
+    pub all_features: bool,
+    pub no_default_features: bool,
+    /// The target triple to build for, or `None` for the host.
+    pub target: Option<String>,
 }
 
 impl BuildOpts {
@@ -127,12 +133,24 @@ impl BuildOpts {
         if let Some(profile) = &self.profile {
             cmd.args(["--profile", profile]);
         }
+        for features in &self.features {
+            cmd.args(["--features", features]);
+        }
+        if self.all_features {
+            cmd.arg("--all-features");
+        }
+        if self.no_default_features {
+            cmd.arg("--no-default-features");
+        }
+        if let Some(target) = &self.target {
+            cmd.args(["--target", target]);
+        }
         cmd
     }
 }
 
-/// Command-line flags for choosing a build target and profile. Convert to [`BuildOpts`]
-/// before building.
+/// Command-line flags for choosing a build target, profile, features and target
+/// triple. Convert to [`BuildOpts`] before building.
 #[derive(Args)]
 pub struct BuildFlags {
     /// Build the named binary target
@@ -147,6 +165,18 @@ pub struct BuildFlags {
     /// Build with the named cargo profile
     #[arg(long, value_name = "NAME")]
     pub profile: Option<String>,
+    /// Space or comma separated list of features to activate
+    #[arg(short = 'F', long, value_name = "FEATURES")]
+    pub features: Vec<String>,
+    /// Activate all available features
+    #[arg(long)]
+    pub all_features: bool,
+    /// Do not activate the `default` feature
+    #[arg(long)]
+    pub no_default_features: bool,
+    /// Build for the target triple
+    #[arg(long, value_name = "TRIPLE")]
+    pub target: Option<String>,
 }
 
 impl From<BuildFlags> for BuildOpts {
@@ -160,6 +190,10 @@ impl From<BuildFlags> for BuildOpts {
             bin: flags.bin,
             package: flags.package,
             profile,
+            features: flags.features,
+            all_features: flags.all_features,
+            no_default_features: flags.no_default_features,
+            target: flags.target,
         }
     }
 }
@@ -242,5 +276,74 @@ impl BuildStamp {
             modified: metadata.modified().ok()?,
             len: metadata.len(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        build: BuildFlags,
+    }
+
+    /// The arguments `cargo build` receives when the CLI is given `flags`.
+    fn cargo_args(flags: &[&str]) -> Vec<String> {
+        let args = std::iter::once("topcoat").chain(flags.iter().copied());
+        let opts = BuildOpts::from(Cli::try_parse_from(args).unwrap().build);
+        opts.command(None)
+            .as_std()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn has_option(args: &[String], name: &str, value: &str) -> bool {
+        args.windows(2)
+            .any(|pair| pair[0] == name && pair[1] == value)
+    }
+
+    #[test]
+    fn forwards_feature_and_target_flags() {
+        let args = cargo_args(&[
+            "--features",
+            "web ssr",
+            "-F",
+            "extra",
+            "--all-features",
+            "--no-default-features",
+            "--target",
+            "wasm32-unknown-unknown",
+        ]);
+
+        assert!(has_option(&args, "--features", "web ssr"), "{args:?}");
+        assert!(has_option(&args, "--features", "extra"), "{args:?}");
+        assert!(args.iter().any(|arg| arg == "--all-features"), "{args:?}");
+        assert!(
+            args.iter().any(|arg| arg == "--no-default-features"),
+            "{args:?}"
+        );
+        assert!(
+            has_option(&args, "--target", "wasm32-unknown-unknown"),
+            "{args:?}"
+        );
+    }
+
+    #[test]
+    fn leaves_feature_and_target_selection_to_cargo_by_default() {
+        let args = cargo_args(&[]);
+
+        for flag in [
+            "--features",
+            "--all-features",
+            "--no-default-features",
+            "--target",
+        ] {
+            assert!(!args.iter().any(|arg| arg == flag), "{args:?}");
+        }
     }
 }
