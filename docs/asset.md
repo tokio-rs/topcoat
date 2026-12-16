@@ -116,6 +116,13 @@ topcoat asset bundle --release
 topcoat asset bundle --profile my-profile
 ```
 
+They also accept Cargo's feature and target flags. Bundle with the same features and target as the build you are going to run:
+
+```sh
+topcoat asset bundle --features web
+topcoat asset bundle --no-default-features --target x86_64-unknown-linux-musl
+```
+
 Do not reuse a bundle from another build, even when the source files are unchanged. Build settings and generated file paths can affect asset identifiers.
 
 To write the bundle somewhere else, pass `--out` and load the same directory at runtime:
