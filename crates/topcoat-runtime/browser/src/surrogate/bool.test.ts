@@ -19,3 +19,10 @@ it("retains Rust bool::then behavior without becoming a JavaScript thenable", ()
 			.dehydrate(),
 	).toBe(true);
 });
+
+it("renders a present boolean attribute with an empty value, like the Rust fragments", () => {
+	// The Rust bool AttributeValueFragment writes a true boolean attribute with
+	// an empty value (disabled="") and attribute_present carries the state.
+	expect(new Bool(true).isAttributePresent()).toBe(true);
+	expect(new Bool(true).toAttributeValue()).toBe("");
+});
