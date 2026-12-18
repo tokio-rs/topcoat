@@ -35,7 +35,10 @@ export class Bool implements AttributeValueViewParts, NodeViewParts {
 	}
 
 	toAttributeValue(): string {
-		return "true";
+		// Matches the Rust bool AttributeValueFragment: a true boolean HTML
+		// attribute carries an empty value; `isAttributePresent` carries the
+		// state.
+		return "";
 	}
 
 	toNodeText(): string {
