@@ -50,6 +50,14 @@ To override the bind address, set `HOST` and `PORT` before running:
 HOST=0.0.0.0 PORT=8080 topcoat dev
 ```
 
+In PowerShell, set the environment variables before starting the server.
+
+```powershell
+$env:HOST = '0.0.0.0'
+$env:PORT = '8080'
+topcoat dev
+```
+
 For ways to reduce rebuild times, see the Cargo book's [build performance chapter](https://doc.rust-lang.org/cargo/guide/build-performance.html).
 
 See the [guide index](https://github.com/tokio-rs/topcoat/tree/main#learn-topcoat) for routing, components, and other features.
