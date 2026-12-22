@@ -50,6 +50,12 @@ To override the bind address, set `HOST` and `PORT` before running:
 HOST=0.0.0.0 PORT=8080 topcoat dev
 ```
 
+The dev server waits until no file has changed for 50 milliseconds before it rebuilds. If your editor or tools save files in slower bursts and trigger several rebuilds, set a longer wait in milliseconds with `TOPCOAT_DEV_DEBOUNCE_MS`:
+
+```sh
+TOPCOAT_DEV_DEBOUNCE_MS=300 topcoat dev
+```
+
 For ways to reduce rebuild times, see the Cargo book's [build performance chapter](https://doc.rust-lang.org/cargo/guide/build-performance.html).
 
 See the [guide index](https://github.com/tokio-rs/topcoat/tree/main#learn-topcoat) for routing, components, and other features.

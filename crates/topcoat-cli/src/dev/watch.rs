@@ -2,6 +2,7 @@ mod new_files;
 
 use std::{
     collections::{BTreeSet, HashSet},
+    env,
     ffi::OsStr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -19,8 +20,19 @@ use tokio::{
     time::{Duration, timeout},
 };
 
-/// Quiet period used to combine a burst of file changes into one notification.
-const DEBOUNCE: Duration = Duration::from_millis(50);
+/// Quiet period used to combine a burst of file changes into one notification,
+/// unless `TOPCOAT_DEV_DEBOUNCE_MS` sets another.
+const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(50);
+
+/// Reads the debounce interval from `TOPCOAT_DEV_DEBOUNCE_MS`, in milliseconds.
+/// Falls back to [`DEFAULT_DEBOUNCE`] when the variable is unset or not a
+/// whole number.
+fn debounce_from_env() -> Duration {
+    env::var("TOPCOAT_DEV_DEBOUNCE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .map_or(DEFAULT_DEBOUNCE, Duration::from_millis)
+}
 
 /// A change reported by [`SourceWatcher::changed`].
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,6 +56,8 @@ pub struct SourceWatcher {
     /// Set when a change has been consumed from `events` but not yet
     /// reported, because [`Self::changed`] was cancelled mid-debounce.
     pending: Option<Change>,
+    /// Quiet period that ends a burst of changes.
+    debounce: Duration,
     roots: Vec<PathBuf>,
     /// Subdirectories of the roots currently under a recursive watch.
     watched: HashSet<PathBuf>,
@@ -99,6 +113,7 @@ impl SourceWatcher {
             watcher,
             events,
             pending: None,
+            debounce: debounce_from_env(),
             roots: plan.roots,
             watched: HashSet::new(),
             filter,
@@ -119,7 +134,7 @@ impl SourceWatcher {
             let change = self.events.recv().await.expect("watcher channel closed");
             self.pending = Some(change);
         }
-        while let Ok(Some(change)) = timeout(DEBOUNCE, self.events.recv()).await {
+        while let Ok(Some(change)) = timeout(self.debounce, self.events.recv()).await {
             if change == Change::Manifest {
                 self.pending = Some(Change::Manifest);
             }
