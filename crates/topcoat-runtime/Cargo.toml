@@ -26,6 +26,7 @@ topcoat-router = { workspace = true, optional = true }
 topcoat-view.workspace = true
 topcoat-view-macro.workspace = true
 
+base64.workspace = true
 memchr.workspace = true
 pin-project-lite = { workspace = true, optional = true }
 ref-cast.workspace = true

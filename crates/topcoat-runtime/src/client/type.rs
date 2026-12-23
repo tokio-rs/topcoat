@@ -20,6 +20,17 @@ impl ClientTypeId {
         }
         Self(h)
     }
+
+    /// Restores an ID that was read from a binary.
+    pub(crate) const fn from_u64(id: u64) -> Self {
+        Self(id)
+    }
+
+    /// The raw `u64` backing this ID.
+    #[must_use]
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
 }
 
 impl std::fmt::Display for ClientTypeId {

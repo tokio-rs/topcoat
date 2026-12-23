@@ -1,5 +1,8 @@
+mod captures;
+
+pub use captures::*;
 use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
+use quote::{ToTokens, format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use topcoat_core_grammar::common::paths::topcoat_runtime;
 
@@ -32,29 +35,73 @@ impl Parse for ExprInput {
 }
 
 /// Expands to an `Expr` that holds the value of the expression. The
-/// expression is also encoded into the binary as text.
+/// expression is also encoded into the binary as text, together with the
+/// variables it captures and their types.
 impl ToTokens for ExprInput {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let expr = &self.tokens;
         let source = expr.to_string();
-        // The encoded bytes get a block of their own, so the names in it
-        // cannot be seen by the expression.
+        // Code that does not parse still expands, so that editors can complete
+        // it.
+        let (captures, error) = match self.expr() {
+            Ok(expr) => (Captures::collect(&expr), None),
+            Err(error) => (Vec::new(), Some(error.to_compile_error())),
+        };
+        let names = captures.iter().map(ToString::to_string);
+        let types: Vec<_> = (0..captures.len())
+            .map(|index| format_ident!("__T{index}"))
+            .collect();
+        let generics = types
+            .iter()
+            .map(|ty| quote! { #ty: #topcoat_runtime::ClientValue });
+        let params: Vec<_> = (0..captures.len())
+            .map(|index| format_ident!("__v{index}"))
+            .collect();
+        let args = if params.is_empty() {
+            quote! { ::std::string::String::new() }
+        } else {
+            let encode = params.iter().enumerate().map(|(index, param)| {
+                let comma = (index > 0).then(|| quote! { __args.push(','); });
+                quote! { #comma #topcoat_runtime::ClientValue::encode(#param, &mut __args); }
+            });
+            quote! {{
+                let mut __args = ::std::string::String::new();
+                #(#encode)*
+                __args
+            }}
+        };
+        // Only the compiler knows the types, so it infers them from a call.
+        // The captures are read before the expression, which may move them.
         quote! {
             #topcoat_runtime::Expr::new(
                 {
-                    const SOURCE: &str = #source;
-                    const LEN: usize = #topcoat_runtime::RawExpr::encoded_len(SOURCE);
-                    const ID: #topcoat_runtime::ExprId = #topcoat_runtime::ExprId::new(
-                        ::core::module_path!(),
-                        ::core::line!(),
-                        ::core::column!(),
-                        SOURCE,
-                    );
-                    static ENCODED: [u8; LEN] = #topcoat_runtime::RawExpr::encode(
-                        ID,
-                        SOURCE,
-                    );
-                    &ENCODED
+                    #error
+                    fn __encoded<#(#generics),*>(
+                        #(#params: &#types),*
+                    ) -> (&'static #topcoat_runtime::EncodedExpr, ::std::string::String) {
+                        const SOURCE: &str = #source;
+                        const NAMES: &[&str] = &[#(#names),*];
+                        const LEN: usize = #topcoat_runtime::RawExpr::encoded_len(SOURCE, NAMES);
+                        let __encoded = const {
+                            &#topcoat_runtime::EncodedExpr {
+                                bytes: &#topcoat_runtime::RawExpr::encode::<LEN>(
+                                    #topcoat_runtime::ExprId::new(
+                                        ::core::module_path!(),
+                                        ::core::line!(),
+                                        ::core::column!(),
+                                        SOURCE,
+                                        &[#(#types::TYPE),*],
+                                    ),
+                                    SOURCE,
+                                    NAMES,
+                                    &[#(#types::TYPE),*],
+                                ),
+                                types: &[#(#types::encoded),*],
+                            }
+                        };
+                        (__encoded, #args)
+                    }
+                    __encoded(#(&#captures),*)
                 },
                 #expr
             )
@@ -109,37 +156,28 @@ mod tests {
     }
 
     #[test]
-    fn expansion_encodes_the_expression_as_text() {
-        let input: ExprInput = syn::parse_str("count.get() + 1").unwrap();
+    fn captures_are_borrowed_before_the_expression() {
+        let input: ExprInput = syn::parse_str("items.len() + step").unwrap();
         let (block, _) = expansion(&input);
-
-        // The text must read back as the same expression.
-        let text = block
-            .stmts
+        let Some(syn::Stmt::Expr(syn::Expr::Call(call), None)) = block.stmts.last() else {
+            panic!("expected a call that receives the captures");
+        };
+        let args: Vec<_> = call
+            .args
             .iter()
-            .find_map(|stmt| match stmt {
-                syn::Stmt::Item(syn::Item::Const(item)) => match &*item.expr {
-                    syn::Expr::Lit(syn::ExprLit {
-                        lit: syn::Lit::Str(text),
-                        ..
-                    }) => Some(text.value()),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .expect("the expansion has no source text");
-        assert_eq!(
-            text.parse::<TokenStream>().unwrap().to_string(),
-            input.tokens.to_string(),
-        );
+            .map(|arg| arg.to_token_stream().to_string())
+            .collect();
+        assert_eq!(args, ["& items", "& step"]);
+    }
 
-        // The bytes are a static, so they exist once in the binary.
-        assert!(
-            block
-                .stmts
-                .iter()
-                .any(|stmt| matches!(stmt, syn::Stmt::Item(syn::Item::Static(_)))),
-        );
+    #[test]
+    fn code_that_does_not_parse_is_reported() {
+        let expanded = |source: &str| {
+            let input: ExprInput = syn::parse_str(source).unwrap();
+            input.to_token_stream().to_string()
+        };
+        assert!(!expanded("count + 1").contains("compile_error"));
+        assert!(expanded("count.").contains("compile_error"));
     }
 
     #[test]

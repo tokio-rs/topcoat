@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use memchr::memmem;
 use topcoat_core::context::Cx;
 use topcoat_core::cursor::{ConstReader, ConstWriter};
@@ -7,22 +8,41 @@ use topcoat_view::{
 };
 use xxhash_rust::const_xxh3::xxh3_64_with_seed;
 
-use crate::client::xor_prefix;
+use crate::{ClientTypeId, EncodedClientType, client::xor_prefix};
 
 /// A unique identifier for a runtime expression.
+///
+/// It is written as URL-safe base64, because a JavaScript number cannot hold
+/// every ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ExprId(u64);
 
 impl ExprId {
+    /// The length of an ID written as base64.
+    const BASE64_LEN: usize = 11;
+
     #[doc(hidden)]
     #[must_use]
-    pub const fn new(module_path: &str, line: u32, column: u32, source: &str) -> Self {
+    pub const fn new(
+        module_path: &str,
+        line: u32,
+        column: u32,
+        source: &str,
+        types: &[ClientTypeId],
+    ) -> Self {
         let id = xxh3_64_with_seed(module_path.as_bytes(), 0);
         let id = xxh3_64_with_seed(&line.to_le_bytes(), id);
         let id = xxh3_64_with_seed(&column.to_le_bytes(), id);
         // Code can move. Without the source, another expression could end up
         // with the ID that an open page still uses for this one.
-        Self(xxh3_64_with_seed(source.as_bytes(), id))
+        let mut id = xxh3_64_with_seed(source.as_bytes(), id);
+        // In generic code, one expression can capture different types.
+        let mut i = 0;
+        while i < types.len() {
+            id = xxh3_64_with_seed(&types[i].as_u64().to_le_bytes(), id);
+            i += 1;
+        }
+        Self(id)
     }
 
     fn from_encoded(encoded: &[u8]) -> Option<Self> {
@@ -30,11 +50,19 @@ impl ExprId {
         r.skip(SCRAMBLED_PREFIX.len())?;
         Some(Self(r.read_u64_le()?))
     }
+
+    /// Writes the ID as base64 into `buffer`.
+    fn base64(self, buffer: &mut [u8; Self::BASE64_LEN]) -> &str {
+        URL_SAFE_NO_PAD
+            .encode_slice(self.0.to_le_bytes(), buffer)
+            .expect("the buffer fits 8 bytes as base64");
+        str::from_utf8(buffer).expect("base64 is ASCII")
+    }
 }
 
 impl std::fmt::Display for ExprId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
+        f.write_str(self.base64(&mut [0; Self::BASE64_LEN]))
     }
 }
 
@@ -43,28 +71,45 @@ impl AttributeValueFragment for ExprId {
         true
     }
 
-    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
-        self.0.fmt(cx, f);
+    fn fmt(self, _cx: &Cx, f: &mut Formatter<'_>) {
+        // Base64 has no characters that need escaping.
+        f.write_str_unescaped(self.base64(&mut [0; Self::BASE64_LEN]));
     }
 
     fn size_hint(&self) -> usize {
-        self.0.size_hint()
+        Self::BASE64_LEN
     }
+}
+
+/// The encoding of an expression, together with the types it captures.
+///
+/// The optimizer strips bytes that nothing references. Referencing the types
+/// from here keeps their encodings in the binary as well.
+#[doc(hidden)]
+pub struct EncodedExpr {
+    pub bytes: &'static [u8],
+    pub types: &'static [fn() -> &'static EncodedClientType],
 }
 
 /// The value of an expression written with `expr!`.
 pub struct Expr<T> {
-    encoded: &'static [u8],
+    encoded: &'static EncodedExpr,
+    /// The captured values as JSON, separated by commas.
+    args: String,
     value: T,
 }
 
 impl<T> Expr<T> {
-    /// Creates the value of an expression from its encoding and the value it
-    /// evaluated to.
+    /// Creates the value of an expression from its encoding, its captured
+    /// values as JSON and the value it evaluated to.
     #[doc(hidden)]
     #[inline]
-    pub fn new(encoded: &'static [u8], value: T) -> Self {
-        Self { encoded, value }
+    pub fn new((encoded, args): (&'static EncodedExpr, String), value: T) -> Self {
+        Self {
+            encoded,
+            args,
+            value,
+        }
     }
 
     /// The [`ExprId`] identifying the code of this expression.
@@ -80,7 +125,7 @@ impl<T> Expr<T> {
         // bytes; reading them through black_box stops the optimizer from
         // folding the load and stripping them out.
         let encoded = core::hint::black_box(self.encoded);
-        ExprId::from_encoded(encoded).expect("expression does not have a valid ID")
+        ExprId::from_encoded(encoded.bytes).expect("expression does not have a valid ID")
     }
 
     /// Returns the value the expression evaluated to.
@@ -92,7 +137,7 @@ impl<T> Expr<T> {
 
 /// Writes the value. Next to the attribute that holds it, a
 /// `data-topcoat-bind:` attribute with the same name holds the ID of the
-/// expression.
+/// expression and its captured values, written like a call: `ID(1,"a")`.
 impl<T> AttributeValueFragment for Expr<T>
 where
     T: AttributeValueFragment,
@@ -119,7 +164,7 @@ where
     {
         Attribute::new(
             (Unescaped::new_unchecked("data-topcoat-bind:"), key.clone()),
-            self.id(),
+            (self.id(), "(", self.args.as_str(), ")"),
         )
     }
 }
@@ -128,14 +173,21 @@ where
 pub struct RawExpr {
     id: ExprId,
     source: String,
+    captures: Vec<(String, ClientTypeId)>,
 }
 
 impl RawExpr {
     /// The number of bytes [`encode`](Self::encode) writes.
     #[doc(hidden)]
     #[must_use]
-    pub const fn encoded_len(source: &str) -> usize {
-        SCRAMBLED_PREFIX.len() + 8 + 4 + source.len()
+    pub const fn encoded_len(source: &str, names: &[&str]) -> usize {
+        let mut len = SCRAMBLED_PREFIX.len() + 8 + 4 + source.len() + 2;
+        let mut i = 0;
+        while i < names.len() {
+            len += 4 + names[i].len() + 8;
+            i += 1;
+        }
+        len
     }
 
     /// Encodes a runtime expression into `N` bytes, where `N` is its
@@ -143,16 +195,32 @@ impl RawExpr {
     ///
     /// # Panics
     ///
-    /// Panics if `N` is too small, or if the source text is too long to
-    /// encode.
+    /// Panics if `N` is too small, if there is not one type for each name, or
+    /// if there are too many captures to encode.
     #[doc(hidden)]
     #[must_use]
-    pub const fn encode<const N: usize>(id: ExprId, source: &str) -> [u8; N] {
+    #[allow(clippy::cast_possible_truncation)]
+    pub const fn encode<const N: usize>(
+        id: ExprId,
+        source: &str,
+        names: &[&str],
+        types: &[ClientTypeId],
+    ) -> [u8; N] {
+        assert!(names.len() == types.len());
+        assert!(names.len() <= u16::MAX as usize);
+
         let mut out = [0u8; N];
         let mut w = ConstWriter::new(&mut out);
         w.write_bytes(&prefix());
         w.write_u64_le(id.0);
         w.write_str(source);
+        w.write_u16_le(names.len() as u16);
+        let mut i = 0;
+        while i < names.len() {
+            w.write_str(names[i]);
+            w.write_u64_le(types[i].as_u64());
+            i += 1;
+        }
         out
     }
 
@@ -166,6 +234,12 @@ impl RawExpr {
         Some(Self {
             id: ExprId(r.read_u64_le()?),
             source: r.read_str()?.to_owned(),
+            captures: (0..r.read_u16_le()?)
+                .map(|_| {
+                    let name = r.read_str()?.to_owned();
+                    Some((name, ClientTypeId::from_u64(r.read_u64_le()?)))
+                })
+                .collect::<Option<_>>()?,
         })
     }
 
@@ -190,6 +264,12 @@ impl RawExpr {
     pub fn source(&self) -> &str {
         &self.source
     }
+
+    /// The names of the captured variables and their types.
+    #[must_use]
+    pub fn captures(&self) -> &[(String, ClientTypeId)] {
+        &self.captures
+    }
 }
 
 // Storing the scrambled form means the marker only appears in binaries that
@@ -205,11 +285,21 @@ mod tests {
     use topcoat_view::Rendered;
 
     use super::*;
+    use crate::ClientType;
 
-    const SOURCE: &str = "count.get() + 1";
-    const ID: ExprId = ExprId::new("app::counter", 3, 7, SOURCE);
-    const LEN: usize = RawExpr::encoded_len(SOURCE);
-    static ENCODED: [u8; LEN] = RawExpr::encode(ID, SOURCE);
+    const SOURCE: &str = "count + 1";
+    const NAMES: &[&str] = &["count"];
+    const TYPES: &[ClientTypeId] = &[u32::TYPE];
+    const ID: ExprId = ExprId::new("app::counter", 3, 7, SOURCE, TYPES);
+    const LEN: usize = RawExpr::encoded_len(SOURCE, NAMES);
+    static ENCODED: EncodedExpr = EncodedExpr {
+        bytes: &RawExpr::encode::<LEN>(ID, SOURCE, NAMES, TYPES),
+        types: &[u32::encoded],
+    };
+
+    fn expr<T>(args: &str, value: T) -> Expr<T> {
+        Expr::new((&ENCODED, args.to_owned()), value)
+    }
 
     fn render(attribute: impl AttributeFragment) -> String {
         let mut out = Rendered::default();
@@ -219,30 +309,62 @@ mod tests {
 
     #[test]
     fn id_is_the_one_in_the_encoding() {
-        assert_eq!(Expr::new(&ENCODED, 2).id(), ID);
+        assert_eq!(expr("1", 2).id(), ID);
     }
 
     #[test]
     #[should_panic(expected = "valid ID")]
     fn id_panics_without_an_encoding() {
-        let _ = Expr::new(&[], 2).id();
+        static EMPTY: EncodedExpr = EncodedExpr {
+            bytes: &[],
+            types: &[],
+        };
+        let _ = Expr::new((&EMPTY, String::new()), 2).id();
     }
 
     #[test]
-    fn an_attribute_comes_with_a_bind_attribute_that_holds_the_id() {
-        let id = ID.0;
+    fn expression_is_found_between_other_bytes() {
+        let mut binary = vec![0xFF; 16];
+        binary.extend_from_slice(ENCODED.bytes);
+        binary.extend_from_slice(b"unrelated");
+        binary.extend_from_slice(&ENCODED.bytes[..LEN - 1]);
+
+        let found = RawExpr::find_in_binary(&binary);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id(), ID);
+        assert_eq!(found[0].source(), SOURCE);
+        assert_eq!(found[0].captures(), [("count".to_owned(), u32::TYPE)]);
+    }
+
+    #[test]
+    fn id_depends_on_the_source_and_the_captured_types() {
+        let id = |source, types| ExprId::new("app::counter", 3, 7, source, types);
+        assert_eq!(id(SOURCE, TYPES), ID);
+        assert_ne!(id("count + 2", TYPES), ID);
+        assert_ne!(id(SOURCE, &[f64::TYPE]), ID);
+    }
+
+    #[test]
+    fn an_attribute_comes_with_a_bind_attribute_that_holds_the_call() {
         assert_eq!(
-            render(Attribute::new("value", Expr::new(&ENCODED, 2))),
-            format!(" data-topcoat-bind:value=\"{id}\" value=\"2\""),
+            render(Attribute::new("value", expr("1", 2))),
+            format!(" data-topcoat-bind:value=\"{ID}(1)\" value=\"2\""),
+        );
+    }
+
+    #[test]
+    fn captured_values_cannot_end_the_attribute() {
+        assert_eq!(
+            render(Attribute::new("value", expr("\"a\"", 2))),
+            format!(" data-topcoat-bind:value=\"{ID}(&quot;a&quot;)\" value=\"2\""),
         );
     }
 
     #[test]
     fn the_bind_attribute_is_written_when_the_value_omits_its_attribute() {
-        let id = ID.0;
         assert_eq!(
-            render(Attribute::new("hidden", Expr::new(&ENCODED, false))),
-            format!(" data-topcoat-bind:hidden=\"{id}\""),
+            render(Attribute::new("hidden", expr("1", false))),
+            format!(" data-topcoat-bind:hidden=\"{ID}(1)\""),
         );
     }
 }

@@ -5826,6 +5826,7 @@ dependencies = [
 name = "topcoat-runtime"
 version = "0.12.1"
 dependencies = [
+ "base64",
  "futures-util",
  "memchr",
  "pin-project-lite",
