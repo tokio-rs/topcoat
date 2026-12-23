@@ -16,6 +16,7 @@ mod expr;
 mod link_;
 // #[cfg(feature = "router")]
 // mod procedure;
+mod script;
 mod setup;
 // #[cfg(feature = "router")]
 // mod shard;
@@ -34,6 +35,7 @@ pub use expr::*;
 pub use link_::*;
 // #[cfg(feature = "router")]
 // pub use procedure::*;
+pub use script::*;
 pub use setup::*;
 // #[cfg(feature = "router")]
 // pub use shard::*;

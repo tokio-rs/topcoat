@@ -4,7 +4,7 @@ use topcoat_core::context::Cx;
 use topcoat_core::cursor::{ConstReader, ConstWriter};
 use topcoat_view::{
     Attribute, AttributeFragment, AttributeKeyFragment, AttributeValueFragment, Formatter,
-    Unescaped,
+    NodeFragment, Unescaped,
 };
 use xxhash_rust::const_xxh3::xxh3_64_with_seed;
 
@@ -166,6 +166,34 @@ where
             (Unescaped::new_unchecked("data-topcoat-bind:"), key.clone()),
             (self.id(), "(", self.args.as_str(), ")"),
         )
+    }
+}
+
+/// Writes the value between two comments. The first one holds the ID of the
+/// expression and its captured values, written like a call: `ID(1,"a")`.
+///
+/// The call is escaped for the comment. The browser does not decode it.
+impl<T> NodeFragment for Expr<T>
+where
+    T: NodeFragment,
+{
+    fn size_hint(&self) -> usize {
+        const MARKERS: usize =
+            "<!--::topcoat::expr::start(())-->".len() + "<!--::topcoat::expr::end-->".len();
+
+        MARKERS + ExprId::BASE64_LEN + self.args.len() + self.value.size_hint()
+    }
+
+    fn fmt(self, cx: &Cx, f: &mut Formatter<'_>) {
+        f.write_comment(|f| {
+            f.write_str_unescaped("::topcoat::expr::start(");
+            f.write_str_unescaped(self.id().base64(&mut [0; ExprId::BASE64_LEN]));
+            f.write_str_unescaped("(");
+            f.write_str(&self.args);
+            f.write_str_unescaped("))");
+        });
+        self.value.fmt(cx, f);
+        f.write_comment(|f| f.write_str_unescaped("::topcoat::expr::end"));
     }
 }
 
@@ -350,6 +378,30 @@ mod tests {
             render(Attribute::new("value", expr("1", 2))),
             format!(" data-topcoat-bind:value=\"{ID}(1)\" value=\"2\""),
         );
+    }
+
+    fn render_node(node: impl NodeFragment) -> String {
+        let mut out = Rendered::default();
+        node.fmt(&Cx::new(), &mut Formatter::new(&mut out));
+        out.html
+    }
+
+    #[test]
+    fn a_node_is_written_between_comments_that_hold_the_call() {
+        assert_eq!(
+            render_node(expr("1", 2)),
+            format!("<!--::topcoat::expr::start({ID}(1))-->2<!--::topcoat::expr::end-->"),
+        );
+    }
+
+    #[test]
+    fn captured_values_cannot_end_the_comment() {
+        for closing in ["-->", "--!>"] {
+            let html = render_node(expr(&format!("\"{closing}<script>\""), 2));
+            let (comment, rest) = html.split_once("-->").unwrap();
+            assert!(!comment.contains("--!>"), "{html}");
+            assert!(rest.starts_with('2'), "{html}");
+        }
     }
 
     #[test]
