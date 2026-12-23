@@ -42,6 +42,15 @@ impl ClientId {
         Self(xxh3_64_with_seed(source.as_bytes(), h))
     }
 
+    /// Reads the ID from the start of an encoded piece of client code.
+    ///
+    /// Returns `None` if the bytes are too short to hold an ID.
+    pub(crate) fn from_encoded(encoded: &[u8]) -> Option<Self> {
+        let mut r = ConstReader::new(encoded);
+        r.skip(SCRAMBLED_PREFIX.len())?;
+        Some(Self(r.read_u64_le()?))
+    }
+
     /// The raw `u64` backing this ID.
     #[must_use]
     pub const fn as_u64(self) -> u64 {
