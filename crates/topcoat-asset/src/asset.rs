@@ -98,7 +98,7 @@ impl RawAsset {
     #[doc(hidden)]
     #[must_use]
     pub const fn encoded_len(path: &str, options: &AssetOptions) -> usize {
-        SCRAMBLED_PREFIX.len() + 8 + 2 + path.len() + options.encoded_len()
+        SCRAMBLED_PREFIX.len() + 8 + 4 + path.len() + options.encoded_len()
     }
 
     /// Encodes a declaration into `N` bytes, where `N` is its

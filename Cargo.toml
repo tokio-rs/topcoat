@@ -46,6 +46,7 @@ members = [
     "examples/cookie",
     "examples/datastar",
     "examples/error",
+    "examples/expr",
     "examples/font",
     "examples/hello-world",
     "examples/htmx",

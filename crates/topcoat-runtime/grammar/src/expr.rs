@@ -43,13 +43,15 @@ impl ToTokens for ExprInput {
             #topcoat_runtime::Expr::new(
                 {
                     const SOURCE: &str = #source;
-                    const LEN: usize = #topcoat_runtime::RawClient::encoded_len(
+                    const LEN: usize = #topcoat_runtime::RawExpr::encoded_len(SOURCE);
+                    const ID: #topcoat_runtime::ExprId = #topcoat_runtime::ExprId::new(
                         ::core::module_path!(),
+                        ::core::line!(),
+                        ::core::column!(),
                         SOURCE,
                     );
-                    static ENCODED: [u8; LEN] = #topcoat_runtime::RawClient::encode(
-                        #topcoat_runtime::ClientKind::Expr,
-                        ::core::module_path!(),
+                    static ENCODED: [u8; LEN] = #topcoat_runtime::RawExpr::encode(
+                        ID,
                         SOURCE,
                     );
                     &ENCODED
@@ -58,6 +60,17 @@ impl ToTokens for ExprInput {
             )
         }
         .to_tokens(tokens);
+    }
+}
+
+#[cfg(feature = "pretty")]
+impl topcoat_core_grammar::common::pretty::PrettyPrint for ExprInput {
+    fn pretty_print(&self, printer: &mut topcoat_core_grammar::common::pretty::Printer<'_>) {
+        topcoat_core_grammar::common::lenient::Expr {
+            span: syn::spanned::Spanned::span(&self.tokens),
+            tokens: self.tokens.clone(),
+        }
+        .pretty_print(printer);
     }
 }
 

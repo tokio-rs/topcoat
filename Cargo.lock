@@ -1459,6 +1459,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "expr"
+version = "0.12.1"
+dependencies = [
+ "tokio",
+ "topcoat",
+]
+
+[[package]]
 name = "fallible-iterator"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5487,6 +5495,7 @@ dependencies = [
  "topcoat-l10n-grammar",
  "topcoat-router",
  "topcoat-router-grammar",
+ "topcoat-runtime",
  "topcoat-runtime-grammar",
  "topcoat-ui",
  "topcoat-ui-registry",

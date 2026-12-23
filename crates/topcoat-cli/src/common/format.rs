@@ -34,7 +34,6 @@ pub const MACROS: &[&str] = &[
     "query_params",
     "procedure",
     "shard",
-    "record",
 ];
 
 /// Registers the macro called `name` for formatting. Returns `false` if it is not one of
@@ -50,9 +49,7 @@ pub fn register(registry: &mut Registry, name: &str) -> bool {
         not_found::NotFound, page::PageAttr, path_param::PathParam, query_params::QueryParamsAttr,
         route::RouteAttr, segment::Segment,
     };
-    use topcoat_runtime_grammar::{
-        expr::ExprInput, procedure::ProcedureAttr, record::RecordAttr, shard::ShardAttr,
-    };
+    use topcoat_runtime_grammar::{expr::ExprInput, procedure::ProcedureAttr, shard::ShardAttr};
     use topcoat_view_grammar::{
         attributes::Attributes,
         class::Class,
@@ -95,7 +92,6 @@ pub fn register(registry: &mut Registry, name: &str) -> bool {
         "query_params" => registry.register_attribute::<QueryParamsAttr>(name),
         "procedure" => registry.register_attribute::<ProcedureAttr>(name),
         "shard" => registry.register_attribute::<ShardAttr>(name),
-        "record" => registry.register_attribute::<RecordAttr>(name),
         _ => return false,
     };
     true

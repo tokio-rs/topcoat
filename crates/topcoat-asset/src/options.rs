@@ -111,6 +111,6 @@ const fn hash_opt_str(h: u64, s: Option<&str>) -> u64 {
 const fn str_opt_len(s: Option<&str>) -> usize {
     match s {
         None => 1,
-        Some(s) => 1 + 2 + s.len(),
+        Some(s) => 1 + 4 + s.len(),
     }
 }

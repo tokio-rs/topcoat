@@ -31,6 +31,7 @@ topcoat-l10n = { workspace = true, features = ["check"] }
 topcoat-l10n-grammar = { workspace = true, features = ["fluent", "pretty"] }
 topcoat-router = { workspace = true, features = ["websocket"] }
 topcoat-router-grammar = { workspace = true, features = ["pretty"] }
+topcoat-runtime.workspace = true
 topcoat-runtime-grammar = { workspace = true, features = ["pretty"] }
 topcoat-ui.workspace = true
 topcoat-ui-registry = { workspace = true, features = ["embedded"] }

@@ -267,7 +267,7 @@ fn find_in_binary<'a, T>(
 }
 
 const fn str_len(s: &str) -> usize {
-    2 + s.len()
+    4 + s.len()
 }
 
 const fn str_opt_len(s: Option<&str>) -> usize {

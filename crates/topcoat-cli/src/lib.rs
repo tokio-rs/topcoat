@@ -6,6 +6,7 @@ mod dev;
 mod fmt;
 mod l10n;
 mod new;
+mod runtime;
 mod ui;
 
 use clap::{Parser, Subcommand};
@@ -26,6 +27,7 @@ impl TopcoatCli {
             Command::Dev(cmd) => cmd.run().await,
             Command::Asset(cmd) => cmd.run().await,
             Command::L10n(cmd) => cmd.run().await,
+            Command::Runtime(cmd) => cmd.run().await,
         }
     }
 }
@@ -42,6 +44,8 @@ enum Command {
     Asset(asset::AssetCommand),
     /// Check the app's translations
     L10n(l10n::L10nCommand),
+    /// Inspect client code embedded in the binary
+    Runtime(runtime::RuntimeCommand),
     /// Manage premade UI components in your project
     Ui(ui::UiCommand),
 }

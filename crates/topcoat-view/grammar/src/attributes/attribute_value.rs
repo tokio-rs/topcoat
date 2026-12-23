@@ -5,7 +5,7 @@ use syn::{
     parse::{Parse, ParseStream},
     token::Paren,
 };
-use topcoat_core_grammar::common::{ParseOption, lenient};
+use topcoat_core_grammar::common::lenient;
 
 use crate::view::hir::{ExprKind, LowerView, ViewBuilder};
 

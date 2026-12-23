@@ -30,10 +30,15 @@ impl<'a> ConstWriter<'a> {
         self.write_bytes(&v.to_le_bytes());
     }
 
+    /// Writes the length of `s` as 4 bytes, followed by its text.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the length does not fit into 4 bytes.
     #[allow(clippy::cast_possible_truncation)]
     pub const fn write_str(&mut self, s: &str) {
-        let len = s.len() as u16;
-        self.write_u16_le(len);
+        assert!(s.len() <= u32::MAX as usize);
+        self.write_u32_le(s.len() as u32);
         self.write_bytes(s.as_bytes());
     }
 
@@ -98,7 +103,7 @@ impl<'a> ConstReader<'a> {
     }
 
     pub const fn read_str(&mut self) -> Option<&'a str> {
-        let Some(len) = self.read_u16_le() else {
+        let Some(len) = self.read_u32_le() else {
             return None;
         };
         let Some(bytes) = self.read_bytes(len as usize) else {
