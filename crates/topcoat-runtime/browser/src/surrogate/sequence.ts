@@ -1,3 +1,4 @@
+import { isNodeViewParts, type NodeViewParts } from "../dom/view";
 import { dehydrate } from "../expression/dehydrate";
 import type { SerializedSequence } from "../expression/serialized";
 import { Bool } from "./bool";
@@ -6,7 +7,7 @@ import { Option } from "./option";
 import { cloneValue, Ref } from "./ref";
 
 /** A shared view of a sequence's elements. */
-export class Slice<T> {
+export class Slice<T> implements NodeViewParts {
 	constructor(
 		protected readonly items: readonly T[],
 		protected readonly usizeType: IntegerType,
@@ -55,6 +56,15 @@ export class Slice<T> {
 			: this.get(
 					new Integer(BigInt(this.end - this.start - 1), this.usizeType),
 				);
+	}
+
+	toNodeText(): string {
+		let text = "";
+		for (let i = this.start; i < this.end; i++) {
+			const item = this.items[i];
+			if (isNodeViewParts(item)) text += item.toNodeText();
+		}
+		return text;
 	}
 
 	to_vec(): Vec<T> {

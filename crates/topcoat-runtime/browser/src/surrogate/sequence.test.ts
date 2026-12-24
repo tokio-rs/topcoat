@@ -168,3 +168,26 @@ it("signal get clones collections while read forwards through a reference", () =
 		v: { t: "Vec", bits: 64, v: ["second"] },
 	});
 });
+
+it("concatenates node text recursively, respecting slice bounds", () => {
+	const cx = new Context(new SignalRegistry());
+	const type = integerType("usize", 64);
+	const value = cx.hydrate({
+		t: "Vec",
+		bits: 64,
+		v: [
+			{ t: "Vec", bits: 64, v: ["a", "b"] },
+			{ t: "Vec", bits: 64, v: [] },
+			{ t: "Vec", bits: 64, v: ["c"] },
+		],
+	}) as Vec<Slice<RuntimeString>>;
+	expect(value.toNodeText()).toBe("abc");
+	expect(value.as_slice().toNodeText()).toBe("abc");
+	const slice = new Slice(
+		["outside", "inside", "outside"].map((v) => new RuntimeString(v)),
+		type,
+		1,
+		2,
+	);
+	expect(slice.toNodeText()).toBe("inside");
+});
