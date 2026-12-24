@@ -212,6 +212,30 @@ it("updates bindings and text after events, then stops both on disposal", async 
 	}
 });
 
+it("renders vector text after signal updates in the same order as the server", () => {
+	document.body.innerHTML = `
+		<!--::topcoat::signal({"t":"signal","id":"tags","v":{"t":"Vec","bits":64,"v":["a","b"]}})-->
+		<p><!--::topcoat::expr::start("cx.signal('tags').get()")-->ab<!--::topcoat::expr::end--></p>
+	`;
+	const runtime = new Runtime();
+	try {
+		runtime.start(document);
+		const text = document.querySelector("p");
+		if (!text) throw new Error("Missing fixture element");
+		expect(text.textContent).toBe("ab");
+		const tags = runtime.context.signal("tags");
+		tags.set(runtime.context.hydrate({ t: "Vec", bits: 64, v: ["<c>", "&"] }));
+		flushEffects();
+		expect(text.textContent).toBe("<c>&");
+		expect(text.children.length).toBe(0);
+		tags.set(runtime.context.hydrate({ t: "Vec", bits: 64, v: [] }));
+		flushEffects();
+		expect(text.textContent).toBe("");
+	} finally {
+		runtime.page.dispose();
+	}
+});
+
 it("keeps the server's text node on initial hydration", () => {
 	document.body.innerHTML = `
 		<!--::topcoat::signal({"t":"signal","id":"a","v":1})-->
