@@ -1,9 +1,11 @@
 import { dehydrate } from "../expression/dehydrate";
 import type { DehydratedSurrogate } from "../expression/serialized";
 import { Bool } from "./bool";
+import { debug as debugF64 } from "./f64";
 import { Option } from "./option";
 import { Panic } from "./panic";
 import { cloneValue } from "./ref";
+import { debugString } from "./string";
 
 type ResultKind = "ok" | "err";
 
@@ -42,7 +44,7 @@ export class Result<T, E> {
 	unwrap(): T {
 		if (this.kind === "err") {
 			throw new Panic(
-				`called \`Result.unwrap()\` on an \`Err\` value: ${formatPanicValue(this.value)}`,
+				`called \`Result::unwrap()\` on an \`Err\` value: ${formatPanicValue(this.value)}`,
 			);
 		}
 		return this.value as T;
@@ -58,7 +60,7 @@ export class Result<T, E> {
 	unwrap_err(): E {
 		if (this.kind === "ok") {
 			throw new Panic(
-				`called \`Result.unwrap_err()\` on an \`Ok\` value: ${formatPanicValue(this.value)}`,
+				`called \`Result::unwrap_err()\` on an \`Ok\` value: ${formatPanicValue(this.value)}`,
 			);
 		}
 		return this.value as E;
@@ -90,9 +92,14 @@ export class Result<T, E> {
 }
 
 function formatPanicValue(value: unknown): string {
-	if (typeof value === "string") return JSON.stringify(value);
+	if (typeof value === "string") return debugString(value);
+	if (typeof value === "number") return debugF64(value);
 
 	if (value !== null && value !== undefined) {
+		const debugMethod = (value as { debug?: unknown }).debug;
+		if (typeof debugMethod === "function") {
+			return debugMethod.call(value);
+		}
 		const toStringMethod = (value as { toString?: unknown }).toString;
 		if (
 			typeof toStringMethod === "function" &&

@@ -11,6 +11,49 @@ const WHITE_SPACE =
 const TRIM_START = new RegExp(`^[${WHITE_SPACE}]+`, "u");
 const TRIM_END = new RegExp(`[${WHITE_SPACE}]+$`, "u");
 
+// Rust's `Debug` for `str` uses `char::escape_debug` with double quotes
+// escaped. ASCII printable characters and the two halfwidth katakana sound
+// marks stay bare; control, private-use, whitespace, grapheme-extended,
+// default-ignorable and unassigned code points are escaped, using the special
+// escapes below or `\u{...}`.
+const ESCAPE_DEBUG =
+	/[\p{C}\p{White_Space}\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}]/u;
+
+export function debugString(v: string): string {
+	let out = '"';
+	for (const ch of v) {
+		switch (ch) {
+			case "\0":
+				out += "\\0";
+				break;
+			case "\t":
+				out += "\\t";
+				break;
+			case "\n":
+				out += "\\n";
+				break;
+			case "\r":
+				out += "\\r";
+				break;
+			case '"':
+				out += '\\"';
+				break;
+			case "\\":
+				out += "\\\\";
+				break;
+			default: {
+				const cp = ch.codePointAt(0) as number;
+				if ((cp >= 0x20 && cp <= 0x7e) || cp === 0xff9e || cp === 0xff9f) {
+					out += ch;
+				} else {
+					out += ESCAPE_DEBUG.test(ch) ? `\\u{${cp.toString(16)}}` : ch;
+				}
+			}
+		}
+	}
+	return `${out}"`;
+}
+
 // Compare Unicode code points to match Rust's UTF-8 ordering. JavaScript's
 // UTF-16 ordering differs for characters represented by surrogate pairs.
 function compare(a: string, b: string): number {
@@ -109,6 +152,10 @@ export class Str implements AttributeValueViewParts, NodeViewParts {
 
 	dehydrate(): string {
 		return this.v;
+	}
+
+	debug(): string {
+		return debugString(this.v);
 	}
 
 	toString(): string {

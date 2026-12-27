@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { F64 } from "./f64";
+import { debug, display, F64 } from "./f64";
 
 // The expected values below are what Rust's `Display` for `f64` produces for
 // the same input. An expression runs on the server during the initial render
@@ -60,4 +60,37 @@ it("leaves values with no tie alone", () => {
 it("formats attribute values the same way", () => {
 	expect(new F64(1e21).toAttributeValue()).toBe("1000000000000000000000");
 	expect(new F64(-0).toAttributeValue()).toBe("-0");
+});
+
+// The expected values below are what Rust's `Debug` for `f64` produces for the
+// same input, as used when a panic formats an `Err` or `Ok` payload.
+it("writes Debug floats with a decimal point", () => {
+	expect(debug(1)).toBe("1.0");
+	expect(debug(1.5)).toBe("1.5");
+	expect(debug(-1.5)).toBe("-1.5");
+	expect(debug(0.1 + 0.2)).toBe("0.30000000000000004");
+	expect(debug(0)).toBe("0.0");
+	expect(debug(-0)).toBe("-0.0");
+	expect(debug(Number.NaN)).toBe("NaN");
+	expect(debug(Number.POSITIVE_INFINITY)).toBe("inf");
+	expect(debug(Number.NEGATIVE_INFINITY)).toBe("-inf");
+	expect(new F64(1).debug()).toBe("1.0");
+});
+
+it("switches Debug floats to exponential outside 1e-4..1e16", () => {
+	expect(debug(1e-4)).toBe("0.0001");
+	expect(debug(0.00009999999999999999)).toBe("9.999999999999999e-5");
+	expect(debug(1.5e-8)).toBe("1.5e-8");
+	expect(debug(-1.5e-8)).toBe("-1.5e-8");
+	expect(debug(-1e-5)).toBe("-1e-5");
+	expect(debug(12345e-9)).toBe("1.2345e-5");
+	expect(debug(1e15)).toBe("1000000000000000.0");
+	expect(debug(9999999999999998)).toBe("9999999999999998.0");
+	expect(debug(1e16)).toBe("1e16");
+	expect(debug(1.2345e20)).toBe("1.2345e20");
+});
+
+it("keeps the Display tie-break for Debug floats", () => {
+	expect(debug(1690060720831323 + 0.25)).toBe("1690060720831323.3");
+	expect(display(1690060720831323 + 0.25)).toBe("1690060720831323.3");
 });

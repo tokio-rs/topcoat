@@ -26,7 +26,7 @@ export class Option<T> implements AttributeValueViewParts, NodeViewParts {
 
 	unwrap(): T {
 		if (this.value === undefined) {
-			throw new Panic("called `Option.unwrap()` on a `None` value");
+			throw new Panic("called `Option::unwrap()` on a `None` value");
 		}
 		return this.value;
 	}

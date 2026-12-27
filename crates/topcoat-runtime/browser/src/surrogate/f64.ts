@@ -37,6 +37,33 @@ function tiedBelow(v: number, digits: string, scale: number): boolean {
 	return left === right;
 }
 
+interface Shortest {
+	sign: string;
+	digits: string;
+	// Position of the decimal point relative to the first digit, so the value
+	// is `sign digits[0].digits[1..] * 10 ** (point - 1)`.
+	point: number;
+}
+
+// The shortest digits that round-trip, with the tie case adjusted to match
+// Rust. Shared by `Display` and `Debug`.
+function shortest(v: number): Shortest {
+	// `[-]d[.ddd]e[+-]k`, always the shortest digits that round-trip.
+	const exponential = v.toExponential();
+	const marker = exponential.indexOf("e");
+	const mantissa = exponential.slice(0, marker);
+	const sign = mantissa.startsWith("-") ? "-" : "";
+	let digits = (sign === "" ? mantissa : mantissa.slice(1)).replace(".", "");
+	const scale = Number(exponential.slice(marker + 1)) - (digits.length - 1);
+
+	if (tiedBelow(v, digits, scale)) {
+		// An even final digit never carries, so the length is unchanged.
+		digits = (BigInt(digits) + 1n).toString();
+	}
+
+	return { sign, digits, point: digits.length + scale };
+}
+
 // Formats an f64 like Rust's Display. JavaScript number formatting differs:
 //
 // - It can use exponential notation. Rust uses decimal notation.
@@ -53,23 +80,33 @@ export function display(v: number): string {
 	if (v === Number.NEGATIVE_INFINITY) return "-inf";
 	if (v === 0) return Object.is(v, -0) ? "-0" : "0";
 
-	// `[-]d[.ddd]e[+-]k`, always the shortest digits that round-trip.
-	const exponential = v.toExponential();
-	const marker = exponential.indexOf("e");
-	const mantissa = exponential.slice(0, marker);
-	const sign = mantissa.startsWith("-") ? "-" : "";
-	let digits = (sign === "" ? mantissa : mantissa.slice(1)).replace(".", "");
-	const scale = Number(exponential.slice(marker + 1)) - (digits.length - 1);
-
-	if (tiedBelow(v, digits, scale)) {
-		// An even final digit never carries, so the length is unchanged.
-		digits = (BigInt(digits) + 1n).toString();
-	}
-
-	const point = digits.length + scale;
+	const { sign, digits, point } = shortest(v);
 	if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
 	if (point >= digits.length) {
 		return sign + digits + "0".repeat(point - digits.length);
+	}
+	return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
+// Formats an f64 like Rust's Debug. It uses the same shortest digits as
+// `display`, but always keeps a decimal point and switches to exponential
+// notation below 1e-4 or at 1e16.
+export function debug(v: number): string {
+	if (Number.isNaN(v)) return "NaN";
+	if (v === Number.POSITIVE_INFINITY) return "inf";
+	if (v === Number.NEGATIVE_INFINITY) return "-inf";
+	if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
+
+	const { sign, digits, point } = shortest(v);
+	const exponent = point - 1;
+	if (exponent <= -5 || exponent >= 16) {
+		const mantissa =
+			digits.length === 1 ? digits : `${digits[0]}.${digits.slice(1)}`;
+		return `${sign}${mantissa}e${exponent}`;
+	}
+	if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+	if (point >= digits.length) {
+		return `${sign}${digits}${"0".repeat(point - digits.length)}.0`;
 	}
 	return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
@@ -139,6 +176,10 @@ export class F64 implements AttributeValueViewParts, NodeViewParts {
 
 	dehydrate(): number {
 		return this.v;
+	}
+
+	debug(): string {
+		return debug(this.v);
 	}
 
 	toString(): string {

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { Integer, integerType, setServerUsizeBits } from "./integer";
-import { String as RuntimeString, Str } from "./string";
+import { debugString, String as RuntimeString, Str } from "./string";
 
 // Regression for #192: `String.deref()` returned `this`, so any loop that
 // unwraps ref-like values (`while (typeof v.deref === "function")`) never
@@ -100,4 +100,18 @@ it("trims only the requested end", () => {
 		"\u{0085}x",
 	);
 	expect(new Str("x\u{FEFF}").trim_end().toNodeText()).toBe("x\u{FEFF}");
+});
+
+// The expected values below are what Rust's `Debug` for `str` produces for the
+// same input, as used when a panic formats an `Err` or `Ok` payload.
+it("quotes and escapes strings the way Rust's Debug does", () => {
+	expect(debugString("boom")).toBe('"boom"');
+	expect(debugString('a"b\\c\n\t\r\0\u{1}\u{7f}é')).toBe(
+		'"a\\"b\\\\c\\n\\t\\r\\0\\u{1}\\u{7f}é"',
+	);
+	expect(debugString("\u{301}\u{a0}\u{200b}😀漢 space")).toBe(
+		'"\\u{301}\\u{a0}\\u{200b}😀漢 space"',
+	);
+	expect(new Str("x").debug()).toBe('"x"');
+	expect(new RuntimeString("x").debug()).toBe('"x"');
 });
