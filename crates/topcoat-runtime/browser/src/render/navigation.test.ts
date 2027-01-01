@@ -489,6 +489,26 @@ it("prefetches a link on hover and uses the prefetch when it is followed", async
 	expect(document.body.textContent).toContain("next page");
 });
 
+it("requests a page once when its link is tapped", async () => {
+	const { response, push, close } = streamed();
+	const calls = stubFetch(() => response);
+	mount(`<a data-topcoat-link="intent" href="/next">x</a>`);
+
+	// Browsers send the mouse events of a tap after its touch events.
+	link().dispatchEvent(new Event("touchstart", { bubbles: true }));
+	link().dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+	click(link());
+	await new Promise((resolve) => setTimeout(resolve, 150));
+	expect(calls).toHaveLength(1);
+
+	push({ t: "snapshot", html: page("Next", "<p>next page</p>") });
+	close();
+	await settle();
+
+	expect(location.pathname).toBe("/next");
+	expect(document.body.textContent).toContain("next page");
+});
+
 it("prefetches a link as soon as it is focused", async () => {
 	const calls = stubFetch(() => snapshot(page("Next", "")));
 	mount(`<a data-topcoat-link="intent" href="/next">x</a>`);
