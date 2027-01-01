@@ -29,10 +29,33 @@ impl Expr {
         Ok(())
     }
 
+    /// Lowers a statement-position `if` without an IIFE, so `return`, `break`,
+    /// and `continue` apply to the enclosing function or loop. Awaits stay in
+    /// the enclosing async function instead of a nested one.
+    pub(super) fn expr_if_as_statement(
+        if_expr: &ExprIf,
+        rust: &mut TokenStream,
+        js: &mut Js,
+        names: &mut NameResolver,
+    ) -> syn::Result<()> {
+        let rust_if = Self::expr_if_inner_with(if_expr, js, names, true)?;
+        rust_if.to_tokens(rust);
+        Ok(())
+    }
+
     fn expr_if_inner(
         if_expr: &ExprIf,
         js: &mut Js,
         names: &mut NameResolver,
+    ) -> syn::Result<TokenStream> {
+        Self::expr_if_inner_with(if_expr, js, names, false)
+    }
+
+    fn expr_if_inner_with(
+        if_expr: &ExprIf,
+        js: &mut Js,
+        names: &mut NameResolver,
+        discarded: bool,
     ) -> syn::Result<TokenStream> {
         js.push_str("{ if (");
         let mut cond = TokenStream::new();
@@ -40,18 +63,26 @@ impl Expr {
         js.push_str(".dehydrate()) ");
 
         let mut then_tokens = TokenStream::new();
-        Self::block(&if_expr.then_branch, &mut then_tokens, js, names)?;
+        if discarded {
+            Self::block_discarded(&if_expr.then_branch, &mut then_tokens, js, names)?;
+        } else {
+            Self::block(&if_expr.then_branch, &mut then_tokens, js, names)?;
+        }
 
         let mut else_tokens = TokenStream::new();
         let else_kw = if let Some((else_token, else_branch)) = &if_expr.else_branch {
             js.push_str(" else ");
             match &**else_branch {
                 SynExpr::If(inner) => {
-                    let inner_rust = Self::expr_if_inner(inner, js, names)?;
+                    let inner_rust = Self::expr_if_inner_with(inner, js, names, discarded)?;
                     inner_rust.to_tokens(&mut else_tokens);
                 }
                 SynExpr::Block(block) => {
-                    Self::block(&block.block, &mut else_tokens, js, names)?;
+                    if discarded {
+                        Self::block_discarded(&block.block, &mut else_tokens, js, names)?;
+                    } else {
+                        Self::block(&block.block, &mut else_tokens, js, names)?;
+                    }
                 }
                 other => {
                     return Err(syn::Error::new_spanned(other, "unsupported else branch"));
