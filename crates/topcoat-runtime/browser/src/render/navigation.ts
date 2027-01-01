@@ -174,6 +174,8 @@ export class NavigationController {
 		if (savesData()) return false;
 		const target = documentUrl(url.href);
 		if (target === documentUrl(location.href)) return true;
+		// The hover delay can end after a click, as it does with every tap.
+		if (target === this.uncommitted?.url) return true;
 		return this.prefetches.prefetch(target, this.runtime.page.signalBody());
 	}
 
