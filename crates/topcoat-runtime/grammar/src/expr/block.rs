@@ -28,4 +28,28 @@ impl Expr {
         quote! { { #stmts } }.to_tokens(rust);
         Ok(())
     }
+
+    /// Lowers a block whose value is discarded, such as a branch of a
+    /// statement-position `if`. The trailing expression is emitted as a
+    /// statement instead of a JavaScript `return`.
+    pub(super) fn block_discarded(
+        block: &Block,
+        rust: &mut TokenStream,
+        js: &mut Js,
+        names: &mut NameResolver,
+    ) -> syn::Result<()> {
+        js.push_str("{ ");
+        names.push_scope();
+
+        let mut stmts = TokenStream::new();
+        for stmt in &block.stmts {
+            Self::stmt(stmt, &mut stmts, js, names, false)?;
+        }
+
+        names.pop_scope();
+        js.push_str(" }");
+        quote! { { #stmts } }.to_tokens(rust);
+        Ok(())
+    }
+
 }

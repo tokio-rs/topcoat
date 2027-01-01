@@ -116,3 +116,25 @@ fn continue_inside_if_inside_while() {
         3.0
     });
 }
+
+#[test]
+fn statement_if_branch_value_is_discarded() {
+    let condition = true;
+    coherent!({
+        if condition {
+            1.0
+        } else {
+            3.0
+        };
+        2.0
+    });
+    let condition = false;
+    coherent!({
+        if condition {
+            1.0
+        } else {
+            3.0
+        };
+        2.0
+    });
+}
